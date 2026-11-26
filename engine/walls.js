@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { placeHoles } from './maze.js';
+import { hash3, dataTexture, surfaceTextures, maskTexture, cryptBlockAt, CRYPT_MORTAR } from './textures.js';
 
 const DEFAULTS = {
   color: '#3f7a35',
@@ -28,7 +29,23 @@ const DEFAULTS = {
   holeShade: 0.6,
   textureSize: 512,
   holes: null,
+  moss: 0.4,
+  mossColor: '#3b4a24',
+  grime: 0.4,
+  damp: 0.4,
+  looseBlocks: 0.5,
+  snow: 0.6,
+  icicles: 1,
+  icicleSize: 0.5,
+  depth: 0.6,
+  depthColor: '#1f4f86',
+  rim: 0.5,
+  clearcoat: 0.4,
+  paneOpacity: 0.4,
 };
+
+const SURFACES = ['hedge', 'crypt', 'glacier'];
+const HUE = { hedge: [0.7, 0.2, -0.8], crypt: [0.25, 0.05, -0.2], glacier: [-0.5, -0.1, 0.4] };
 
 const TILE = 256;
 const patternCache = new Map();
@@ -101,17 +118,6 @@ function drawLeaves(size, count, rnd, colourCtx, heightCtx, { minLen, maxLen, tw
   }
   colourCtx.setTransform(1, 0, 0, 1, 0, 0);
   heightCtx?.setTransform(1, 0, 0, 1, 0, 0);
-}
-
-function dataTexture(data, size) {
-  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.magFilter = THREE.LinearFilter;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.generateMipmaps = true;
-  t.anisotropy = 4;
-  t.needsUpdate = true;
-  return t;
 }
 
 // A tiling hedge surface: colour (alpha = depth, 0 in the gaps) and normal (alpha = roughness), made at runtime.
@@ -303,11 +309,132 @@ function patternTexture(name) {
   return texture;
 }
 
+// Stone blocks ("crypt") or glassy ice ("glacier"), laid over the walls from three sides by world position.
+// plain: for meshes without vertex colours (instanced stones, ice panes); pane: see-through ice.
+function surfaceMaterial(s, H, { plain = false, pane = false } = {}) {
+  const glacier = s.pattern === 'glacier';
+  const { map, normal } = surfaceTextures(s.pattern, s.textureSize);
+  const transparent = pane || s.opacity < 1;
+  const params = {
+    color: new THREE.Color(s.color), roughness: s.roughness, metalness: s.metalness, vertexColors: !plain,
+    transparent, opacity: pane ? s.paneOpacity : s.opacity, depthWrite: !transparent, side: pane ? THREE.DoubleSide : THREE.FrontSide,
+  };
+  const material = glacier
+    ? new THREE.MeshPhysicalMaterial({ ...params, sheen: pane ? 0 : s.rim * 0.4, sheenColor: new THREE.Color('#6f9fd0'), sheenRoughness: 0.35, clearcoat: pane ? 0 : s.clearcoat, clearcoatRoughness: 0.06 })
+    : new THREE.MeshStandardMaterial(params);
+  material.defines = { [glacier ? 'WALL_GLACIER' : 'WALL_CRYPT']: '', ...(pane ? { WALL_PANE: '' } : {}) };
+  const uniforms = {
+    uMap: { value: map }, uNormalTex: { value: normal }, uMask: { value: maskTexture() },
+    uPatternScale: { value: s.patternScale }, uPatternStrength: { value: s.patternStrength }, uNormalStrength: { value: s.normalStrength },
+    uDepthShade: { value: s.depthShade }, uSaturation: { value: s.saturation }, uHeight: { value: H },
+    uGloss: { value: s.gloss }, uGlossRoughness: { value: s.glossRoughness },
+    uMoss: { value: s.moss }, uMossColor: { value: new THREE.Color(s.mossColor) }, uGrime: { value: s.grime }, uDamp: { value: s.damp },
+    uSnow: { value: s.snow }, uCap: { value: Math.max(0.55, Math.max(...new THREE.Color(s.color).toArray())) }, uDepth: { value: s.depth }, uDepthColor: { value: new THREE.Color(s.depthColor) }, uRim: { value: s.rim },
+  };
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWallPos;\nvarying vec3 vWallNrm;\nvarying vec3 vWallWorld;\nattribute float aBroken;\nvarying float vBroken;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+vBroken = aBroken;
+vec4 wallP = vec4(position, 1.0);
+vec3 wallN = normal;
+#ifdef USE_INSTANCING
+wallP = instanceMatrix * wallP;
+wallN = mat3(instanceMatrix) * wallN;
+#endif
+vWallPos = wallP.xyz;
+vWallNrm = wallN;
+vWallWorld = (modelMatrix * wallP).xyz;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec3 vWallPos;
+varying vec3 vWallNrm;
+varying vec3 vWallWorld;
+varying float vBroken;
+uniform sampler2D uMap, uNormalTex, uMask;
+uniform float uPatternScale, uPatternStrength, uNormalStrength, uDepthShade, uSaturation, uHeight, uGloss, uGlossRoughness;
+uniform float uMoss, uGrime, uDamp, uSnow, uDepth, uRim, uCap;
+uniform vec3 uMossColor, uDepthColor;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+vec3 hN = normalize(vWallNrm);
+vec3 hW = pow(abs(hN), vec3(4.0));
+hW /= (hW.x + hW.y + hW.z);
+vec3 hP = vWallPos * uPatternScale;
+vec2 uvX = hP.zy, uvY = hP.xz + vec2(0.37, 0.53), uvZ = vec2(hP.x + 0.31, hP.y);
+vec4 tex = texture2D(uMap, uvX) * hW.x + texture2D(uMap, uvY) * hW.y + texture2D(uMap, uvZ) * hW.z;
+vec4 nX = texture2D(uNormalTex, uvX), nY = texture2D(uNormalTex, uvY), nZ = texture2D(uNormalTex, uvZ);
+vec3 mP = vWallPos * 0.3;
+vec4 mk = texture2D(uMask, mP.zy) * hW.x + texture2D(uMask, mP.xz) * hW.y + texture2D(uMask, mP.xy) * hW.z;
+float wSide = hW.x + hW.z, wy = vWallPos.y;
+float hc = (vWallPos.z * hW.x + vWallPos.x * hW.z) / max(wSide, 1e-3);
+float texRough = nX.a * hW.x + nY.a * hW.y + nZ.a * hW.z, wallWet = 0.0, flatten = 0.0;
+tex = mix(tex, vec4(vec3(0.24 + 0.22 * mk.a + 0.1 * mk.b), 0.9), vBroken);
+diffuseColor.rgb *= mix(vec3(1.0), tex.rgb * 2.0, uPatternStrength);
+#ifdef WALL_CRYPT
+diffuseColor.rgb *= mix(1.0 - uDepthShade, 1.0, tex.a);
+vec4 st = texture2D(uMask, vec2(hc * 0.15, wy * 0.02));
+float wLen = uHeight * (0.15 + 0.75 * st.a);
+float damp = uDamp * wSide * smoothstep(0.5, 0.68, st.r) * smoothstep(uHeight - wLen, uHeight - wLen * 0.55, wy);
+float wLow = 1.0 - smoothstep(0.0, 0.3 + 0.9 * mk.g, wy);
+float blot = smoothstep(0.56, 0.76, mk.g);
+float moss = uMoss * clamp(blot * (0.3 + 0.7 * (1.0 - tex.a)) * (0.25 + 0.75 * max(hW.y, wLow)) + wLow * (1.0 - tex.a) * 0.6, 0.0, 1.0);
+diffuseColor.rgb *= mix(vec3(1.0), vec3(0.45, 0.55, 0.36), uGrime * wLow);
+diffuseColor.rgb *= mix(vec3(1.0), vec3(0.4, 0.42, 0.38), damp);
+diffuseColor.rgb = mix(diffuseColor.rgb, uMossColor * (0.65 + 0.7 * mk.a), moss);
+wallWet = clamp(damp + uGrime * wLow * 0.4, 0.0, 1.0) * (1.0 - moss);
+texRough = mix(texRough, 1.0, moss);
+flatten = max(moss * 0.5, vBroken * 0.7);
+#endif
+#ifdef WALL_GLACIER
+float clearIce = tex.a;
+vec3 wV = normalize(cameraPosition - vWallWorld);
+float kx = 0.3 / max(0.3, abs(wV.x)), kz = 0.3 / max(0.3, abs(wV.z));
+float wInner = texture2D(uMask, (vWallPos.zy - wV.zy * kx) * 0.55).b * hW.x + texture2D(uMask, (vWallPos.xy - wV.xy * kz) * 0.55).b * hW.z;
+vec3 wDeep = uDepthColor * (0.5 + 1.1 * wInner) * mix(vec3(1.0), tex.rgb * 2.0, 0.5);
+diffuseColor.rgb = mix(diffuseColor.rgb, wDeep, clamp(clearIce * uDepth * wSide * (0.6 + 0.8 * mk.g), 0.0, 1.0));
+float fres = pow(1.0 - abs(dot(hN, wV)), 3.0);
+diffuseColor.rgb *= 1.0 + uRim * fres * vec3(0.25, 0.35, 0.45);
+float snow = uSnow * smoothstep(0.3, 0.7, hN.y + (mk.g - 0.5) * 0.7);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.74, 0.77, 0.8), snow);
+// Ice must never act like a light source under the flashlight; bright (classic) ice may go up to its own colour.
+diffuseColor.rgb = min(diffuseColor.rgb, vec3(uCap));
+wallWet = clearIce * (1.0 - snow);
+texRough = mix(texRough, 1.0, snow);
+flatten = snow * 0.7;
+#endif
+diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), diffuseColor.rgb, uSaturation);
+#ifdef WALL_PANE
+diffuseColor.a = clamp(diffuseColor.a * mix(1.2, 0.45, tex.a), 0.0, 1.0);
+#endif`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+#ifdef WALL_GLACIER
+roughnessFactor = mix(roughnessFactor, 0.85, texRough);
+#else
+roughnessFactor *= texRough;
+#endif
+roughnessFactor = mix(roughnessFactor, uGlossRoughness, clamp(wallWet * uGloss, 0.0, 1.0));
+#ifdef WALL_PANE
+roughnessFactor = max(roughnessFactor, 0.35);
+#endif`)
+      .replace('#include <normal_fragment_maps>', `vec3 tX = nX.xyz * 2.0 - 1.0, tY = nY.xyz * 2.0 - 1.0, tZ = nZ.xyz * 2.0 - 1.0;
+float nS = uNormalStrength * (1.0 - flatten);
+tX.xy *= nS; tY.xy *= nS; tZ.xy *= nS;
+tX = vec3(tX.xy + hN.zy, abs(tX.z) * hN.x);
+tY = vec3(tY.xy + hN.xz, abs(tY.z) * hN.y);
+tZ = vec3(tZ.xy + hN.xy, abs(tZ.z) * hN.z);
+normal = normalize((viewMatrix * vec4(normalize(tX.zyx * hW.x + tY.xzy * hW.y + tZ.xyz * hW.z), 0.0)).xyz);`);
+  };
+  material.customProgramCacheKey = () => `maze-wall-${s.pattern}${pane ? '-pane' : ''}${plain ? '-plain' : ''}`;
+  return material;
+}
+
 // A standard material whose colour and gloss also follow a pattern laid over the walls from three sides.
-export function wallMaterial(style = {}) {
+export function wallMaterial(style = {}, H = 3) {
   const s = { ...DEFAULTS, ...style };
   const transparent = s.opacity < 1;
   if (s.pattern === 'hedge') return hedgeMaterial(s, transparent);
+  if (s.pattern === 'crypt' || s.pattern === 'glacier') return surfaceMaterial(s, H);
   const material = new THREE.MeshStandardMaterial({
     color: new THREE.Color(s.color),
     roughness: s.roughness,
@@ -351,13 +478,6 @@ roughnessFactor = mix(roughnessFactor, uGlossRoughness, wallTx.b * uGloss);`);
   };
   material.customProgramCacheKey = () => 'maze-wall-pattern';
   return material;
-}
-
-function hash3(x, y, z, seed) {
-  let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 1274126177) ^ Math.imul(seed, 1442695041);
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  h ^= h >>> 16;
-  return (h >>> 0) / 4294967296;
 }
 
 function valueNoise(x, y, z, seed) {
@@ -454,7 +574,145 @@ function buildFringe(geometry, s, H, skip, seed, rimSpots = []) {
   return mesh;
 }
 
-export function buildSmoothWalls(maze, { cell = 4, wallHeight = 3 } = {}, style = {}) {
+// Extra wall pieces pick up the same reflections that world.js gives the wall material.
+function followEnv(child, parent) {
+  child.onBeforeRender = () => {
+    const { envMap, envMapIntensity } = parent.material;
+    if (child.material.envMap !== envMap) {
+      child.material.envMap = envMap;
+      child.material.needsUpdate = true;
+    }
+    child.material.envMapIntensity = envMapIntensity;
+  };
+}
+
+function instanced(geometry, material, items, name) {
+  const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, items.length));
+  mesh.count = items.length;
+  mesh.name = name;
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), color = new THREE.Color();
+  items.forEach(({ p, scale, rot = [0, 0, 0], tone }, i) => {
+    mesh.setMatrixAt(i, m4.compose(new THREE.Vector3(...p), q.setFromEuler(e.set(...rot)), new THREE.Vector3(...scale)));
+    if (tone !== undefined) mesh.setColorAt(i, color.setScalar(tone));
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.computeBoundingSphere();
+  return mesh;
+}
+
+// A few stone blocks pushed out of the wall, each lined up with a block of the masonry texture. One draw call.
+function buildPushedBlocks(faces, s, H, cell, r, seed) {
+  const ps = s.patternScale, M = CRYPT_MORTAR / ps, items = [];
+  let k = 0;
+  const rnd = () => hash3(k++, 41, 17, seed + 3);
+  for (const f of faces) {
+    if (rnd() > 0.12 * s.looseBlocks) continue;
+    const alongX = f.dx !== 0, sign = f.dx || f.dz, shift = alongX ? 0 : 0.31;
+    const plane = alongX ? (f.x + (f.dx > 0 ? 1 : 0)) * cell : (f.z + (f.dz > 0 ? 1 : 0)) * cell;
+    const lo = (alongX ? f.z : f.x) * cell + r + 0.15, hi = lo + cell - 2 * r - 0.3;
+    const top = f.top - s.crumble - 0.3;
+    const b = cryptBlockAt((lo + rnd() * (hi - lo)) * ps + shift, (0.4 + rnd() * Math.max(0, top - 0.6)) * ps);
+    const t0 = (b.u0 - shift) / ps + M, t1 = (b.u1 - shift) / ps - M, y0 = b.v0 / ps + M, y1 = b.v1 / ps - M;
+    if (b.block.missing || t0 < lo || t1 > hi || y0 < 0.15 || y1 > top) continue;
+    const depth = 0.45, n = plane + sign * (0.05 + rnd() * 0.09 - depth / 2), t = (t0 + t1) / 2, y = (y0 + y1) / 2;
+    items.push({
+      p: alongX ? [n, y, t] : [t, y, n], scale: alongX ? [depth, y1 - y0, t1 - t0] : [t1 - t0, y1 - y0, depth],
+      rot: [(rnd() - 0.5) * 0.05, (rnd() - 0.5) * 0.06, (rnd() - 0.5) * 0.05], tone: 0.8 + rnd() * 0.12,
+    });
+  }
+  return instanced(new THREE.BoxGeometry(1, 1, 1), surfaceMaterial({ ...s, pattern: 'crypt' }, H, { plain: true }), items, 'crypt-blocks');
+}
+
+// Loose stones resting in the bottom of each broken gap and on the floor below it. One draw call.
+function buildRubble(openings, pos, s, H, cell, seed) {
+  const items = [];
+  let k = 0;
+  const rnd = () => hash3(k++, 7, 29, seed + 11);
+  const lowest = (ids) => Math.min(...ids.map((id) => pos[id * 3 + 1]));
+  for (const { A, B, alongX, tc, ra, planes } of openings) {
+    const bottoms = [lowest(A), lowest(B)];
+    const place = (n, t, y, size) => {
+      const sy = size * (0.5 + rnd() * 0.3);
+      items.push({ p: alongX ? [n, y + sy * 0.3, t] : [t, y + sy * 0.3, n], scale: [size * (0.8 + rnd() * 0.5), sy, size * (0.8 + rnd() * 0.5)],
+        rot: [(rnd() - 0.5) * 0.6, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.6], tone: 0.55 + rnd() * 0.2 });
+    };
+    planes.forEach((plane, side) => {
+      const inward = side === 0 ? 1 : -1;
+      for (let i = 0; i < 2; i++) place(plane + inward * (0.1 + rnd() * 0.5), tc + (rnd() - 0.5) * ra * 0.8, bottoms[side], 0.16 + rnd() * 0.14);
+      for (let i = 0; i < 2; i++) place(plane - inward * (0.15 + rnd() * 0.5), tc + (rnd() - 0.5) * ra * 1.6, 0, 0.18 + rnd() * 0.16);
+    });
+  }
+  return instanced(new THREE.DodecahedronGeometry(0.5, 0), surfaceMaterial({ ...s, pattern: 'crypt' }, H, { plain: true }), items, 'crypt-rubble');
+}
+
+// A thick pane of clear ice set a little into each opening: blurred and tinted to look through, never passable.
+function buildPanes(openings, pos, s, H) {
+  const P = [], index = [];
+  for (const { A, B, alongX, planes } of openings)
+    [A, B].forEach((ids, side) => {
+      const shift = (side === 0 ? 1 : -1) * 0.14, base = P.length / 3;
+      const ring = ids.map((id) => [pos[id * 3] + (alongX ? shift : 0), pos[id * 3 + 1], pos[id * 3 + 2] + (alongX ? 0 : shift)]);
+      const c = ring.reduce((a, p) => a.map((v, i) => v + p[i] / ring.length), [0, 0, 0]);
+      if (alongX) c[0] = planes[side] + shift; else c[2] = planes[side] + shift;
+      P.push(...c);
+      ring.forEach((p) => P.push(...p));
+      for (let j = 0; j < ring.length; j++) index.push(base, base + 1 + j, base + 1 + ((j + 1) % ring.length));
+    });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  geometry.setIndex(index);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  const mesh = new THREE.Mesh(geometry, surfaceMaterial({ ...s, pattern: 'glacier' }, H, { plain: true, pane: true }));
+  mesh.name = 'ice-windows';
+  mesh.renderOrder = 2;
+  return mesh;
+}
+
+// Icicles hanging from the rounded top edges, darker blue at the root and clear at the tip. One draw call.
+function buildIcicles(geometry, s, H, skip, seed, round) {
+  const P = geometry.attributes.position.array, index = geometry.index.array, items = [];
+  const size = Math.max(0.1, s.icicleSize), density = 2.5 * s.icicles;
+  let k = 0;
+  const rnd = () => hash3(k++, 13, 57, seed + 23);
+  const v = (i) => new THREE.Vector3(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
+  for (let t = 0; t < index.length; t += 3) {
+    const [a, b, c] = [index[t], index[t + 1], index[t + 2]];
+    if (skip(a) || skip(b) || skip(c)) continue;
+    const A = v(a), B = v(b), C = v(c);
+    const cross = new THREE.Vector3().subVectors(B, A).cross(new THREE.Vector3().subVectors(C, A));
+    const area = cross.length() / 2;
+    if (area < 1e-6) continue;
+    const n = cross.normalize();
+    if (n.y < 0.05 || n.y > 0.6 || (A.y + B.y + C.y) / 3 < 1.9) continue;
+    for (let m = Math.floor(area * density + rnd()); m > 0; m--) {
+      let u = rnd(), w = rnd();
+      if (u + w > 1) { u = 1 - u; w = 1 - w; }
+      const p = A.clone().multiplyScalar(1 - u - w).addScaledVector(B, u).addScaledVector(C, w);
+      const out = new THREE.Vector3(n.x, 0, n.z).normalize();
+      for (let q = rnd() < 0.4 ? 3 : 1; q > 0; q--) {
+        const L = Math.min(size * (0.25 + 1.1 * rnd() ** 2), p.y - 1.7);
+        if (L < 0.06) continue;
+        const side = (rnd() - 0.5) * 0.25, rad = 0.02 + L * 0.1, gap = round * (1 - Math.sqrt(1 - n.y * n.y)) + rad * 0.7;
+        items.push({ p: [p.x + out.x * gap + out.z * side, p.y + 0.02, p.z + out.z * gap - out.x * side], scale: [rad, L, rad],
+          rot: [(rnd() - 0.5) * 0.12, rnd() * Math.PI, (rnd() - 0.5) * 0.12] });
+      }
+    }
+  }
+  const cone = new THREE.ConeGeometry(1, 1, 6, 1, true).rotateX(Math.PI).translate(0, -0.5, 0);
+  const root = new THREE.Color(s.color).lerp(new THREE.Color(s.depthColor), 0.35), tip = new THREE.Color('#bcd6ee');
+  const cy = cone.attributes.position.array, cols = [];
+  for (let i = 0; i < cy.length; i += 3) {
+    const c = root.clone().lerp(tip, Math.min(1, -cy[i + 1]));
+    cols.push(c.r, c.g, c.b);
+  }
+  cone.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  const material = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.18, metalness: 0, clearcoat: 0.25, clearcoatRoughness: 0.15 });
+  return instanced(cone, material, items, 'icicles');
+}
+
+export function buildSmoothWalls(maze,{ cell = 4, wallHeight = 3 } = {}, style = {}) {
   const s = { ...DEFAULTS, ...style };
   const H = wallHeight;
   const r = Math.min(Math.max(s.roundness, 0.02), cell * 0.49, H * 0.99);
@@ -463,7 +721,10 @@ export function buildSmoothWalls(maze, { cell = 4, wallHeight = 3 } = {}, style 
   const bump = Math.max(0, s.bumpiness);
   const W = maze.width, Hz = maze.height;
   const isWall = (x, z) => x < 0 || z < 0 || x >= W || z >= Hz || maze.isWall(x, z);
-  const hedge = s.pattern === 'hedge';
+  const hedge = s.pattern === 'hedge', crypt = s.pattern === 'crypt', glacier = s.pattern === 'glacier';
+  const surface = SURFACES.includes(s.pattern);
+  const holeStyle = s.holes?.style ?? (crypt ? 'rubble' : glacier ? 'icewindow' : 'leafy');
+  const ps = s.patternScale;
   if (maze.start) {
     placeHoles(maze, s.holes ?? {});
     exposeHoles();
@@ -583,8 +844,20 @@ export function buildSmoothWalls(maze, { cell = 4, wallHeight = 3 } = {}, style 
   }
 
   // A hole face: the face's border stays the shared grid, rings shrink from it to a ragged opening.
-  const depthOf = new Map(), rimSpots = [];
+  const depthOf = new Map(), rimSpots = [], openings = [], faces = [];
   const RINGS = 3, DEPTH = 4;
+  const iceWindow = holeStyle === 'icewindow', rubble = holeStyle === 'rubble';
+  // Rubble gaps get a jagged outline whose steps follow the stone rows; ice windows stay round and clean.
+  const rimShape = (a, wob, h, side) => {
+    if (iceWindow) return 1 + 0.12 * wob;
+    if (!rubble) return 1 + 0.45 * wob;
+    const k = Math.floor((a / (Math.PI * 2) + 1.5 + hash3(h.x, h.z, 1, seed)) * 9) % 9;
+    return (Math.abs(Math.cos(a)) > 0.8 ? 0.95 : 0.8) + 0.5 * hash3(k, h.x * 31 + h.z, side, seed + 5) + 0.15 * wob;
+  };
+  const snapOut = (value, centre, e0, e1) => {
+    const edge = Math.abs(value - e0) < Math.abs(value - e1) ? e0 : e1;
+    return Math.abs(edge - value) < 0.22 && Math.abs(edge - centre) > Math.abs(value - centre) ? value + (edge - value) * 0.85 : value;
+  };
   function holeFace(h, x, z, dx, dz) {
     const alongX = dx !== 0, ox = x * E, oz = z * E;
     const plane = alongX ? (x + (dx > 0 ? 1 : 0)) * cell : (z + (dz > 0 ? 1 : 0)) * cell;
@@ -600,8 +873,13 @@ export function buildSmoothWalls(maze, { cell = 4, wallHeight = 3 } = {}, style 
     const outer = loop.map(([i, k]) => ({ id: grid(i, k), t: lat((alongX ? oz : ox) + i), y: rowY[k] }));
     const rim = outer.map((o) => {
       const a = Math.atan2((o.y - h.y) / rb, (o.t - tc) / ra);
-      const rho = 1 + 0.45 * (fbm(Math.cos(a) * 1.9 + h.x * 3.1 + side * 7.3, Math.sin(a) * 1.9 + h.z * 5.3, side, seed + 71) - 0.5);
-      const t = tc + ra * rho * Math.cos(a), yf = h.y + rb * rho * Math.sin(a);
+      const rho = rimShape(a, fbm(Math.cos(a) * 1.9 + h.x * 3.1 + side * 7.3, Math.sin(a) * 1.9 + h.z * 5.3, side, seed + 71) - 0.5, h, side);
+      let t = tc + ra * rho * Math.cos(a), yf = h.y + rb * rho * Math.sin(a);
+      if (rubble) {
+        const shift = alongX ? 0 : 0.31, b = cryptBlockAt(t * ps + shift, yf * ps);
+        if (Math.abs(Math.sin(a)) > 0.5) yf = snapOut(yf, h.y, b.v0 / ps, b.v1 / ps);
+        else t = snapOut(t, tc, (b.u0 - shift) / ps, (b.u1 - shift) / ps);
+      }
       const [bx0, , bz0] = boxAt(t, 0);
       return { a, rho, t, y: (yf * H) / heightAt(bx0, bz0) };
     });
@@ -645,7 +923,7 @@ export function buildSmoothWalls(maze, { cell = 4, wallHeight = 3 } = {}, style 
       const u = q / DEPTH, p = A.plane + (B.plane - A.plane) * u;
       rings.push(A.rim.map((ra0, j) => {
         const a = ra0.a, wob = fbm(Math.cos(a) * 2.3 + u * 3.7, Math.sin(a) * 2.3, h.x + h.z * 7.1, seed + 89) - 0.5;
-        const rho = (ra0.rho + (B.rim[j].rho - ra0.rho) * u) * (1 - 0.18 * Math.sin(Math.PI * u)) + 0.3 * wob;
+        const rho = (ra0.rho + (B.rim[j].rho - ra0.rho) * u) * (1 - (iceWindow ? 0.05 : rubble ? 0.08 : 0.18) * Math.sin(Math.PI * u)) + (iceWindow ? 0.08 : 0.3) * wob;
         const t = tc + ra * rho * Math.cos(a), yf = h.y + rb * rho * Math.sin(a);
         const [bx0, , bz0] = alongX ? [p, 0, t] : [t, 0, p];
         const y = (yf * H) / heightAt(bx0, bz0);
@@ -670,6 +948,7 @@ export function buildSmoothWalls(maze, { cell = 4, wallHeight = 3 } = {}, style 
         rimSpots.push({ id, n, centre });
       });
     }
+    openings.push({ h, A: A.ids, B: B.ids, alongX, tc, ra, planes: [A.plane, B.plane] });
     delete h.mouths;
   }
 
@@ -686,6 +965,7 @@ export function buildSmoothWalls(maze, { cell = 4, wallHeight = 3 } = {}, style 
         if (nx < 0 || nz < 0 || nx >= W || nz >= Hz || isWall(nx, nz)) continue;
         const hole = holeOf.get(`${x},${z}`);
         if (hole && (hole.axis === 'x') === (dx !== 0)) { holeFace(hole, x, z, dx, dz); continue; }
+        faces.push({ x, z, dx, dz, top: Math.min(cellHeight(x, z), heightAt((x + 0.5 + dx / 2) * cell, (z + 0.5 + dz / 2) * cell)) });
         for (let i = 0; i < E; i++)
           for (let k = 0; k < V; k++) {
             const at = (t, row) => dx !== 0
@@ -702,12 +982,17 @@ export function buildSmoothWalls(maze, { cell = 4, wallHeight = 3 } = {}, style 
   const colors = new Float32Array(n * 3);
   const cv = Math.min(Math.max(s.colorVariation, 0), 1);
   const crumble = Math.max(0, s.crumble);
+  // Stone tops break off in chunks; other walls crumble smoothly.
+  const crumbleAt = (bx, bz) => {
+    const f = fbm(bx * 1.7 + 9.1, 4.2, bz * 1.7 - 2.3, seed + 53);
+    return crypt ? 0.45 * f + 0.55 * hash3(Math.floor(bx / 0.7), Math.floor(bz / 0.7), 0, seed + 57) : f;
+  };
   for (let i = 0; i < n; i++) {
     const x = pos[i * 3], z = pos[i * 3 + 2];
     const up = Math.min(Math.max(pos[i * 3 + 1] / H, 0), 1);
     const top = up * up * (3 - 2 * up);
     const y = pos[i * 3 + 1] * (heightAt(box[i * 3], box[i * 3 + 2]) / H)
-      - crumble * top * fbm(box[i * 3] * 1.7 + 9.1, 4.2, box[i * 3 + 2] * 1.7 - 2.3, seed + 53);
+      - crumble * top * crumbleAt(box[i * 3], box[i * 3 + 2]);
     const b = fbm(x / 1.1, y / 1.1, z / 1.1, seed);
     const k = bump * b;
     pos[i * 3] = x - nrm[i * 3] * k;
@@ -716,32 +1001,43 @@ export function buildSmoothWalls(maze, { cell = 4, wallHeight = 3 } = {}, style 
     const tone = fbm(x / 2.3 + 51.3, y / 2.3, z / 2.3 - 7.7, seed + 7);
     const h = Math.min(Math.max(y / H, 0), 1);
     let c = (1 + cv * 1.6 * (tone - 0.5) - cv * 0.6 * (b - 0.5)) * (0.78 + 0.22 * h * h * (3 - 2 * h));
-    if (!hedge) {
+    if (!surface) {
       colors[i * 3] = colors[i * 3 + 1] = colors[i * 3 + 2] = Math.max(0.05, c);
       continue;
     }
     const g = Math.min(Math.max(pos[i * 3 + 1], 0), 1);
     c *= (1 - s.depthShade * 0.55 * (1 - g * g * (3 - 2 * g))) * (1 - s.holeShade * (depthOf.get(i) ?? 0));
     const hue = cv * (fbm(x / 3.3 + 13.7, y / 3.3, z / 3.3 + 4.1, seed + 19) - 0.5);
-    colors[i * 3] = Math.max(0.03, c * (1 + hue * 0.7));
-    colors[i * 3 + 1] = Math.max(0.03, c * (1 + hue * 0.2));
-    colors[i * 3 + 2] = Math.max(0.03, c * (1 - hue * 0.8));
+    const [hr, hg, hb] = HUE[s.pattern];
+    colors[i * 3] = Math.max(0.03, c * (1 + hue * hr));
+    colors[i * 3 + 1] = Math.max(0.03, c * (1 + hue * hg));
+    colors[i * 3 + 2] = Math.max(0.03, c * (1 + hue * hb));
   }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  if (crypt && depthOf.size) geometry.setAttribute('aBroken', new THREE.BufferAttribute(Float32Array.from({ length: n }, (_, i) => Math.min(1, (depthOf.get(i) ?? 0) * 3)), 1));
   geometry.setIndex(new THREE.BufferAttribute(n > 65535 ? new Uint32Array(index) : new Uint16Array(index), 1));
   geometry.computeVertexNormals();
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
 
-  const mesh = new THREE.Mesh(geometry, wallMaterial(s));
+  const mesh = new THREE.Mesh(geometry, wallMaterial(s, H));
   mesh.name = 'walls';
-  if (hedge && maze.start && s.fringe > 0) {
-    const fringe = buildFringe(geometry, s, H, (i) => depthOf.has(i), seed, rimSpots);
-    mesh.add(fringe);
-    geometry.addEventListener('dispose', () => { fringe.geometry.dispose(); fringe.material.dispose(); fringe.dispose(); });
+  const extras = [];
+  if (hedge && maze.start && s.fringe > 0) extras.push(buildFringe(geometry, s, H, (i) => depthOf.has(i), seed, rimSpots));
+  if (maze.start) {
+    const blocked = new Set([...(maze.doors ?? []), ...(maze.movers ?? []), ...(maze.hides ?? [])].map((b) => `${b.x},${b.z}`));
+    if (crypt && s.looseBlocks > 0) extras.push(buildPushedBlocks(faces.filter((f) => !blocked.has(`${f.x + f.dx},${f.z + f.dz}`)), s, H, cell, r, seed));
+    if (rubble && openings.length) extras.push(buildRubble(openings, pos, s, H, cell, seed));
+    if (iceWindow && openings.length) extras.push(buildPanes(openings, pos, s, H));
+    if (glacier && s.icicles > 0) extras.push(buildIcicles(geometry, s, H, (i) => depthOf.has(i), seed, r));
   }
+  for (const extra of extras) {
+    if (extra.name !== 'hedge-fringe') followEnv(extra, mesh);
+    mesh.add(extra);
+  }
+  if (extras.length) geometry.addEventListener('dispose', () => extras.forEach((e) => { e.geometry.dispose(); e.material.dispose(); e.dispose?.(); }));
   return mesh;
 }

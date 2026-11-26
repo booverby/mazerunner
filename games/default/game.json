@@ -67,12 +67,13 @@
       "levels": {
         "garden": {
           "name": "Haunted garden",
-          "look": { "floor": "#1f2a1c", "fogDistance": 30, "toneMapping": "aces", "exposure": 1.1,
+          "look": { "floor": "#1f2a1c", "fogDistance": 30, "toneMapping": "aces", "exposure": 1.3,
             "sky": { "style": "night", "moon": true, "stars": 400, "clouds": 0.4, "moonColor": "#e4e9ff", "horizonColor": "#2b2756", "zenithColor": "#05061a",
-              "moonAzimuth": 215, "moonElevation": 30, "moonLight": 1.6, "moonLightColor": "#9fb0ff", "fogColor": "#07071a" },
+              "moonAzimuth": 215, "moonElevation": 30, "moonLight": 2.3, "moonLightColor": "#9fb0ff", "fogColor": "#07071a" },
             "ground": { "style": "path", "dirtColor": "#4a3a2a", "grassColor": "#24321c", "grassWidth": 0.3, "damp": 0.25, "seed": 9 },
             "mist": 0.5, "mistColor": "#8d97bf",
-            "bloom": 0.55, "bloomThreshold": 0.85, "vignette": 0.35, "grain": 0.03 },
+            "bloom": 0.55, "bloomThreshold": 0.85, "vignette": 0.35, "grain": 0.03,
+            "flashlight": { "intensity": 55, "distance": 40, "decay": 1.3 } },
           "models": { "hide": "models/haunted/hide_bush.glb" },
           "walls": { "pattern": "hedge", "color": "#35432a", "saturation": 0.7, "colorVariation": 0.45, "bumpiness": 0.25, "crumble": 0.1,
             "heightVariation": 0.2, "seed": 13, "depthShade": 0.65, "fringe": 1.3, "fringeSize": 0.42, "holeShade": 0.6,
@@ -90,19 +91,50 @@
         },
         "dungeon": {
           "name": "Creepy crypt",
-          "look": { "floor": "#1c1a22", "sky": "#07060c", "fogDistance": 22 },
-          "walls": { "color": "#6f6880", "gloss": 1, "glossRoughness": 0.05, "crumble": 0.4, "seed": 17 },
+          "look": { "floor": "#1c1a22", "sky": "#07060c", "fogDistance": 22, "darkFogDistance": 40, "fogColor": "#4a3b2f",
+            "skyLight": "#7d8aa8", "groundLight": "#5a5260", "darkLight": 0.08, "toneMapping": "aces", "exposure": 1.1, "reflections": 0.15,
+            "ceiling": { "style": "vault", "color": "#6a6058", "rise": 1.6, "ribColor": "#575049", "seed": 3 },
+            "lamps": { "style": "torch", "model": "models/crypt/torch_sconce.glb", "color": "#ff9440", "intensity": 6, "distance": 11, "height": 1.55, "spacing": 3, "seed": 4 },
+            "ground": { "style": "flagstones", "stoneColor": "#4c4640", "dustColor": "#5a5148", "puddles": 0.1, "seed": 7 },
+            "particles": { "dust": 380, "grit": 40, "dustColor": "#ffd2a0", "seed": 5 },
+            "bloom": 0.6, "bloomThreshold": 1.05, "vignette": 0.4, "grain": 0.035 },
+          "models": { "hide": "models/crypt/sarcophagus.glb", "hideScale": 1, "hideOffset": 1.05 },
+          "walls": { "pattern": "crypt", "color": "#6f6880", "saturation": 0.85, "roughness": 0.95, "roundness": 0.12, "bumpiness": 0.06,
+            "colorVariation": 0.3, "patternScale": 0.32, "patternStrength": 1, "normalStrength": 1.2, "textureSize": 1024, "depthShade": 0.55,
+            "moss": 0.55, "mossColor": "#34431f", "grime": 0.6, "damp": 0.65, "gloss": 1, "glossRoughness": 0.08, "crumble": 0.35,
+            "looseBlocks": 0.6, "seed": 17, "holes": { "count": 7, "seed": 9, "style": "rubble" } },
           "monsters": { "color": "#ff8a1f" },
           "hides": { "color": "#4a3a5e" },
-          "decor": { "pumpkins": 6, "graves": 12, "seed": 7 }
+          "decor": { "pumpkins": 0, "graves": 5, "seed": 7,
+            "props": [
+              { "model": "models/crypt/candelabra.glb", "count": 3, "place": "corner", "scale": 1, "light": { "color": "#ffb060", "intensity": 3, "distance": 6, "glowSize": 0.8 } },
+              { "model": "models/crypt/broken_pillar.glb", "count": 3, "place": "corner", "scale": 1, "turn": "random" },
+              { "model": "models/crypt/bone_pile.glb", "count": 4, "place": "deadend", "scale": 1, "turn": "random" },
+              { "model": "models/crypt/chains.glb", "count": 6, "place": "ceiling", "scale": 0.8, "turn": "random" }
+            ] }
         },
         "ice": {
           "name": "Ghost cave",
-          "look": { "floor": "#5d6f8a", "sky": "#0d1424", "fogDistance": 34, "floorRoughness": 0.2 },
-          "walls": { "color": "#9fb6d9", "seed": 19 },
+          "look": { "floor": "#5d6f8a", "sky": "#0d1424", "fogDistance": 34, "floorRoughness": 0.2, "darkFogDistance": 30, "fogColor": "#081a2a",
+            "skyLight": "#8fc8ff", "groundLight": "#0c2030", "darkLight": 0.12, "toneMapping": "aces", "exposure": 1.15, "reflections": 0.3,
+            "ceiling": { "style": "cave", "color": "#b4c8d8", "rockColor": "#7890a8", "iceColor": "#d4f2ff", "rise": 1.2, "lumps": 0.6, "stalactites": 110, "icicles": 220, "seed": 5 },
+            "lamps": { "style": "crystal", "model": "models/cave/crystal_cluster.glb", "color": "#43f0d2", "intensity": 3, "distance": 10, "spacing": 3, "seed": 6 },
+            "ground": { "style": "ice", "iceColor": "#2f6c9a", "snowColor": "#b9cddc", "edgeWidth": 0.2, "seed": 4 },
+            "particles": { "snow": 260, "wisps": 5, "snowColor": "#dff4ff", "wispColor": "#a6ffe6", "seed": 8 },
+            "mist": 0.35, "mistColor": "#7fb8d8", "mistBrightness": 0.3,
+            "bloom": 0.6, "bloomThreshold": 1.05, "vignette": 0.35, "grain": 0.03 },
+          "models": { "hide": "models/cave/snow_drift.glb", "hideScale": 1.35, "hideOffset": 0 },
+          "walls": { "pattern": "glacier", "color": "#8fa9cf", "roughness": 0.32, "bumpiness": 0.05, "patternScale": 0.35, "patternStrength": 1,
+            "textureSize": 1024, "depth": 0.85, "depthColor": "#163a72", "rim": 0.5, "clearcoat": 0.1, "gloss": 0.45, "glossRoughness": 0.2, "snow": 0.7, "icicles": 1.2,
+            "icicleSize": 0.55, "paneOpacity": 0.24, "seed": 19, "holes": { "count": 6, "seed": 4, "style": "icewindow" } },
           "monsters": { "color": "#b7ff6a" },
           "hides": { "color": "#2f4a6a" },
-          "decor": { "pumpkins": 8, "graves": 8, "seed": 11 }
+          "decor": { "pumpkins": 0, "graves": 0, "seed": 11,
+            "props": [
+              { "model": "models/cave/frozen_lantern.glb", "count": 3, "place": "wall", "scale": 1, "light": { "color": "#9fe6ff", "intensity": 3, "distance": 6, "glowSize": 0.9 } },
+              { "model": "models/cave/stalagmite.glb", "count": 5, "place": "corner", "scale": 1, "turn": "random" },
+              { "model": "models/cave/frozen_barrel.glb", "count": 3, "place": "deadend", "scale": 1, "turn": "random" }
+            ] }
         }
       }
     }
@@ -134,9 +166,12 @@
       "name": "Stone dungeon",
       "maze": "levels/dungeon.txt",
       "rules": { "timeLimit": 360 },
-      "look": { "floor": "#2a2826", "sky": "#07080c", "fogDistance": 22, "reflections": 0.5, "floorRoughness": 0.7 },
-      "walls": { "style": "smooth", "color": "#8a8580", "roughness": 0.95, "metalness": 0, "roundness": 0.2, "bumpiness": 0.1, "colorVariation": 0.3, "seed": 7,
-        "heightVariation": 0.3, "crumble": 0.25, "pattern": "stone", "patternScale": 0.5, "patternStrength": 0.75, "gloss": 0.8, "glossRoughness": 0.1 },
+      "look": { "floor": "#2a2826", "sky": "#07080c", "fogDistance": 22, "reflections": 0.5, "floorRoughness": 0.7,
+        "shadows": true, "sunIntensity": 1.8, "sunColor": "#fff1dc", "skyLight": "#e8eeff", "groundLight": "#5a5048", "toneMapping": "aces", "exposure": 1.05,
+        "ground": { "style": "flagstones", "stoneColor": "#8c8378", "dustColor": "#9a9084", "puddles": 0.05, "edgeAmount": 0.6, "seed": 7 } },
+      "walls": { "style": "smooth", "color": "#9a9188", "roughness": 0.9, "metalness": 0, "roundness": 0.15, "bumpiness": 0.06, "colorVariation": 0.25, "seed": 7,
+        "heightVariation": 0.3, "crumble": 0.2, "pattern": "crypt", "patternScale": 0.32, "patternStrength": 0.9, "normalStrength": 1.1, "textureSize": 1024,
+        "depthShade": 0.45, "moss": 0.12, "grime": 0, "damp": 0.3, "looseBlocks": 0.4, "gloss": 0.8, "glossRoughness": 0.1 },
       "pedestal": { "style": "stone", "color": "#8a8580" },
       "monsters": { "color": "#6f8f3a", "seed": 7 },
       "hides": { "color": "#7a4a5e" }
@@ -146,9 +181,12 @@
       "name": "Ice cave",
       "maze": "levels/ice.txt",
       "rules": { "timeLimit": 600 },
-      "look": { "floor": "#b8cfdd", "sky": "#d8ebf7", "fogDistance": 45, "reflections": 0.4, "floorRoughness": 0.25 },
-      "walls": { "style": "smooth", "color": "#d6ecfb", "roughness": 0.12, "metalness": 0.05, "opacity": 1, "roundness": 0.6, "bumpiness": 0, "colorVariation": 0.12, "seed": 11,
-        "heightVariation": 0.35, "crumble": 0.3, "pattern": "ice", "patternScale": 0.4, "patternStrength": 0.5, "gloss": 1, "glossRoughness": 0.03 },
+      "look": { "floor": "#b8cfdd", "sky": "#d8ebf7", "fogDistance": 45, "reflections": 0.4, "floorRoughness": 0.25,
+        "shadows": true, "sunIntensity": 1.6, "skyLight": "#ffffff", "groundLight": "#9fb8cc", "toneMapping": "aces", "exposure": 1.0,
+        "ground": { "style": "ice", "iceColor": "#7fb6de", "snowColor": "#f2f8fc", "edgeWidth": 0.18, "seed": 4 } },
+      "walls": { "style": "smooth", "color": "#e4f2fc", "roughness": 0.12, "metalness": 0.05, "opacity": 1, "roundness": 0.6, "bumpiness": 0, "colorVariation": 0.12, "seed": 11,
+        "heightVariation": 0.35, "crumble": 0.3, "pattern": "glacier", "patternScale": 0.35, "patternStrength": 0.8, "textureSize": 1024, "depth": 0.45,
+        "depthColor": "#5d9bd6", "rim": 0.5, "clearcoat": 0.4, "snow": 0.7, "icicles": 1, "icicleSize": 0.5, "gloss": 1, "glossRoughness": 0.03 },
       "pedestal": { "style": "crystal", "color": "#bfe6ff" },
       "monsters": { "color": "#4a6fb5", "seed": 11 },
       "hides": { "color": "#2f7a8a" }

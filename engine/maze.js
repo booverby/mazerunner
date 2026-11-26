@@ -1,7 +1,8 @@
 // Symbols: # wall, . floor, S start, E exit, a b c key, A B C matching locked door,
 // M moving wall that starts raised, m moving wall that starts lowered, X monster spawn, H hiding place,
 // L low wall: blocks walking, but players and monsters see over it.
-// O hedge with a hole: blocks walking, but you can peek through it from corridor to corridor.
+// O wall with a see-through gap: blocks walking, but you can peek through it from corridor to corridor.
+//   walls.holes.style picks the look: "leafy" hedge hole, "rubble" broken masonry, "icewindow" clear ice pane.
 //   Only works in a wall one cell thick with floor on both sides and wall on the other two sides.
 export function parseMaze(text) {
   const rows = text.replace(/\r/g, '').split('\n').filter((r) => r.length > 0);

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { seeded } from './monsters.js';
+import { GLOW_PARS, glowFragment, glowUniforms } from './lamps.js';
 
 const textureCache = new Map();
 
@@ -124,6 +125,263 @@ function paintGrass(size, rng, base) {
   return [color, normalsFrom(height, size, 1.6)];
 }
 
+const rgb = (color, scale = 1) => {
+  const c = new THREE.Color(color);
+  return [c.r, c.g, c.b].map((v) => Math.round(Math.min(255, Math.pow(v, 1 / 2.2) * 255 * scale)));
+};
+
+// Worn stone slabs of uneven size in rows, dark gaps between them, chips and stains.
+function paintFlagstones(size, rng, base) {
+  const [color, height, c, h] = canvasPair(size);
+  const k = size / 512;
+  const [r0, g0, b0] = rgb(base);
+  c.fillStyle = `rgb(${r0 * 0.25},${g0 * 0.25},${b0 * 0.25})`;
+  c.fillRect(0, 0, size, size);
+  h.fillStyle = '#101010';
+  h.fillRect(0, 0, size, size);
+  const rows = 4;
+  let y = 0;
+  for (let r = 0; r < rows; r++) {
+    const rowH = r === rows - 1 ? size - y : size / rows * (0.8 + rng() * 0.4);
+    let x = -rng() * 60 * k;
+    const start = x;
+    while (x < size + start) {
+      const w = Math.min((70 + rng() * 110) * k, size + start - x);
+      const gap = (3 + rng() * 3) * k;
+      const corners = [[x, y], [x + w, y], [x + w, y + rowH], [x, y + rowH]].map(([px, py]) => [px + (rng() - 0.5) * 8 * k, py + (rng() - 0.5) * 8 * k]);
+      const tone = 0.75 + rng() * 0.45;
+      const warm = (rng() - 0.5) * 0.12;
+      for (const dx of [-size, 0, size])
+        for (const dy of y + rowH > size - 1 || y < 1 ? [-size, 0, size] : [0]) {
+          const shape = (inset) => {
+            const cx = x + w / 2 + dx, cy = y + rowH / 2 + dy;
+            const path = new Path2D();
+            corners.forEach(([px, py], i) => {
+              const qx = px + dx + Math.sign(cx - px - dx) * inset, qy = py + dy + Math.sign(cy - py - dy) * inset;
+              i ? path.lineTo(qx, qy) : path.moveTo(qx, qy);
+            });
+            path.closePath();
+            return path;
+          };
+          c.fillStyle = `rgb(${r0 * tone * (1 + warm)},${g0 * tone},${b0 * tone * (1 - warm)})`;
+          c.fill(shape(gap));
+          h.fillStyle = '#909090';
+          h.fill(shape(gap));
+          h.fillStyle = '#d0d0d0';
+          h.fill(shape(gap + 5 * k));
+          c.fillStyle = 'rgba(255,255,255,.05)';
+          c.fill(shape(gap + 8 * k));
+        }
+      x += w;
+    }
+    y += rowH;
+  }
+  for (let i = 0; i < 500; i++) {
+    const x = rng() * size, y2 = rng() * size, r = (1 + rng() * rng() * 9) * k, dark = rng() < 0.7;
+    wrapped(size, x, y2, r, (px, py) => {
+      c.fillStyle = dark ? 'rgba(0,0,0,.22)' : 'rgba(255,240,220,.1)';
+      c.beginPath(); c.arc(px, py, r, 0, 7); c.fill();
+      if (dark) { h.fillStyle = 'rgba(0,0,0,.3)'; h.beginPath(); h.arc(px, py, r, 0, 7); h.fill(); }
+    });
+  }
+  c.lineCap = h.lineCap = 'round';
+  for (let i = 0; i < 26; i++) {
+    let x = rng() * size, y2 = rng() * size, a = rng() * 6.28;
+    c.strokeStyle = 'rgba(0,0,0,.45)'; c.lineWidth = 1.2 * k;
+    h.strokeStyle = 'rgba(0,0,0,.6)'; h.lineWidth = 1.5 * k;
+    c.beginPath(); h.beginPath(); c.moveTo(x, y2); h.moveTo(x, y2);
+    for (let s = 0; s < 6; s++) { a += (rng() - 0.5) * 1.4; x += Math.cos(a) * 10 * k; y2 += Math.sin(a) * 10 * k; c.lineTo(x, y2); h.lineTo(x, y2); }
+    c.stroke(); h.stroke();
+  }
+  speckle(c, size, rng, 20);
+  return [color, normalsFrom(height, size, 3)];
+}
+
+// Grit, dust and small stones that gather along the walls.
+function paintGrit(size, rng, base) {
+  const [color, height, c, h] = canvasPair(size);
+  const k = size / 512;
+  const [r0, g0, b0] = rgb(base);
+  c.fillStyle = `rgb(${r0},${g0},${b0})`;
+  c.fillRect(0, 0, size, size);
+  h.fillStyle = '#606060';
+  h.fillRect(0, 0, size, size);
+  for (let i = 0; i < 1400; i++) {
+    const x = rng() * size, y = rng() * size, r = (0.8 + rng() * rng() * 6) * k, t = 0.6 + rng() * 0.7;
+    wrapped(size, x, y, r * 2, (px, py) => {
+      c.fillStyle = `rgb(${r0 * t},${g0 * t},${b0 * t})`;
+      c.beginPath(); c.arc(px, py, r, 0, 7); c.fill();
+      h.fillStyle = `rgb(${150 + t * 60},${150 + t * 60},${150 + t * 60})`;
+      h.beginPath(); h.arc(px, py, r, 0, 7); h.fill();
+    });
+  }
+  speckle(c, size, rng, 26);
+  return [color, normalsFrom(height, size, 2)];
+}
+
+// Clear blue ice with cloudy depths, trapped bubbles and white frost cracks.
+function paintIce(size, rng, base) {
+  const [color, height, c, h] = canvasPair(size);
+  const k = size / 512;
+  const [r0, g0, b0] = rgb(base);
+  c.fillStyle = `rgb(${r0},${g0},${b0})`;
+  c.fillRect(0, 0, size, size);
+  h.fillStyle = '#c0c0c0';
+  h.fillRect(0, 0, size, size);
+  for (let i = 0; i < 90; i++) {
+    const x = rng() * size, y = rng() * size, r = (30 + rng() * 90) * k, light = rng() < 0.55;
+    wrapped(size, x, y, r, (px, py) => {
+      const g = c.createRadialGradient(px, py, 0, px, py, r);
+      g.addColorStop(0, light ? 'rgba(230,248,255,.16)' : 'rgba(0,20,60,.18)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = g;
+      c.fillRect(px - r, py - r, r * 2, r * 2);
+    });
+  }
+  for (let i = 0; i < 160; i++) {
+    const x = rng() * size, y = rng() * size, r = (0.6 + rng() * 1.6) * k;
+    wrapped(size, x, y, r, (px, py) => {
+      c.strokeStyle = 'rgba(255,255,255,.35)'; c.lineWidth = 0.8 * k;
+      c.beginPath(); c.arc(px, py, r, 0, 7); c.stroke();
+    });
+  }
+  c.lineCap = h.lineCap = 'round';
+  for (let i = 0; i < 34; i++) {
+    let x = rng() * size, y = rng() * size, a = rng() * 6.28;
+    const steps = 5 + Math.floor(rng() * 10);
+    for (const [style, width, hs] of [['rgba(255,255,255,.18)', 4, null], ['rgba(235,248,255,.42)', 1.1, 'rgba(0,0,0,.8)']]) {
+      let px = x, py = y, pa = a;
+      const r2 = seeded(i * 13 + 1);
+      c.strokeStyle = style; c.lineWidth = width * k;
+      c.beginPath(); c.moveTo(px, py);
+      if (hs) { h.strokeStyle = hs; h.lineWidth = 1.6 * k; h.beginPath(); h.moveTo(px, py); }
+      for (let s = 0; s < steps; s++) {
+        pa += (r2() - 0.5) * 1.3; px += Math.cos(pa) * 12 * k; py += Math.sin(pa) * 12 * k;
+        c.lineTo(px, py);
+        if (hs) h.lineTo(px, py);
+      }
+      c.stroke();
+      if (hs) h.stroke();
+    }
+  }
+  return [color, normalsFrom(height, size, 1.5)];
+}
+
+// Packed snow: soft white lumps with a few glints.
+function paintSnow(size, rng, base) {
+  const [color, height, c, h] = canvasPair(size);
+  const k = size / 512;
+  const [r0, g0, b0] = rgb(base);
+  c.fillStyle = `rgb(${r0},${g0},${b0})`;
+  c.fillRect(0, 0, size, size);
+  h.fillStyle = '#808080';
+  h.fillRect(0, 0, size, size);
+  for (let i = 0; i < 260; i++) {
+    const x = rng() * size, y = rng() * size, r = (8 + rng() * 34) * k, light = rng() < 0.5;
+    wrapped(size, x, y, r, (px, py) => {
+      const g = c.createRadialGradient(px, py, 0, px, py, r);
+      g.addColorStop(0, light ? 'rgba(255,255,255,.2)' : 'rgba(70,100,140,.14)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = g; c.fillRect(px - r, py - r, r * 2, r * 2);
+      const hg = h.createRadialGradient(px, py, 0, px, py, r);
+      hg.addColorStop(0, light ? 'rgba(255,255,255,.3)' : 'rgba(0,0,0,.3)');
+      hg.addColorStop(1, 'rgba(0,0,0,0)');
+      h.fillStyle = hg; h.fillRect(px - r, py - r, r * 2, r * 2);
+    });
+  }
+  speckle(c, size, rng, 14);
+  return [color, normalsFrom(height, size, 2.5)];
+}
+
+function speckle(c, size, rng, amount) {
+  const image = c.getImageData(0, 0, size, size);
+  for (let i = 0; i < image.data.length; i += 4) {
+    const n = (rng() - 0.5) * amount;
+    image.data[i] += n; image.data[i + 1] += n; image.data[i + 2] += n;
+  }
+  c.putImageData(image, 0, 0);
+}
+
+const FLOORS = {
+  flagstones: { paint: [paintFlagstones, paintGrit], colors: ['stoneColor', 'dustColor'], defaults: ['#5d5750', '#6e665c'] },
+  ice: { paint: [paintIce, paintSnow], colors: ['iceColor', 'snowColor'], defaults: ['#5f9cc8', '#dce9f2'] },
+};
+
+function floorTextures(size, ground) {
+  const kind = FLOORS[ground.style];
+  const colors = kind.colors.map((name, i) => ground[name] ?? kind.defaults[i]);
+  const key = JSON.stringify([ground.style, size, colors, ground.seed]);
+  if (!textureCache.has(key)) {
+    const rng = seeded(ground.seed ?? 9);
+    const made = kind.paint.flatMap((paint, i) => paint(size, rng, colors[i]));
+    textureCache.set(key, made.map((canvas, i) => {
+      const t = new THREE.CanvasTexture(canvas);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.anisotropy = 8;
+      if (i % 2 === 0) t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    }));
+  }
+  return textureCache.get(key);
+}
+
+// Flagstones (worn slabs, dust along the walls, glossy puddles) or ice (polished blue ice down the middle,
+// packed snow along the walls, frost cracks). lamps adds the faint glow of torches or crystals.
+function buildStoneFloor(maze, cell, ground, graphics, lamps) {
+  const ice = ground.style === 'ice';
+  const [main, mainN, edge, edgeN] = floorTextures(graphics.ground, ground);
+  const mask = groundMask(maze, { ...ground, grassWidth: ground.edgeWidth ?? (ice ? 0.2 : 0.12), damp: ice ? 0 : ground.puddles ?? 0.08 });
+  const width = maze.width * cell, depth = maze.height * cell;
+  const uniforms = {
+    gMain: { value: main }, gMainN: { value: mainN }, gEdge: { value: edge }, gEdgeN: { value: edgeN }, gMask: { value: mask },
+    gSize: { value: new THREE.Vector2(width, depth) },
+    gScale: { value: new THREE.Vector2(1 / (ground.tileSize ?? (ice ? 5 : 3.2)), 1 / (ground.edgeScale ?? 1.6)) },
+    gBump: { value: ground.bump ?? 1 },
+    gRough: { value: new THREE.Vector3(ground.roughness ?? (ice ? 0.07 : 0.85), ground.edgeRoughness ?? (ice ? 0.8 : 0.95), ground.puddleRoughness ?? 0.04) },
+    gEdgeAmount: { value: ground.edgeAmount ?? 1 },
+    ...(lamps ? glowUniforms(lamps) : {}),
+  };
+  const material = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vGround;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec2 vGround;
+        uniform sampler2D gMain, gMainN, gEdge, gEdgeN, gMask; uniform vec2 gSize, gScale; uniform float gBump, gEdgeAmount; uniform vec3 gRough;
+        ${lamps ? GLOW_PARS : ''}
+        float gE; float gWet; vec2 gMainUv; vec2 gEdgeUv;`)
+      .replace('#include <map_fragment>', `
+        vec4 gm = texture2D(gMask, vGround / gSize);
+        gMainUv = vGround * gScale.x;
+        gEdgeUv = vGround * gScale.y;
+        vec3 ga = texture2D(gMain, gMainUv).rgb;
+        vec3 gb = texture2D(gEdge, gEdgeUv).rgb;
+        float gn = texture2D(gEdge, vGround * 0.09).g;
+        gE = smoothstep(0.3, 0.75, gm.r + (gn - 0.5) * 0.6) * gEdgeAmount;
+        gWet = smoothstep(0.2, 0.55, gm.g) * (1.0 - gE);
+        diffuseColor.rgb = mix(ga, gb, gE) * mix(0.82, 1.12, gm.b) * (1.0 - 0.5 * gWet);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(gRough.x, gRough.y, gE), gRough.z, gWet);')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        vec3 gt = mix(texture2D(gMainN, gMainUv).xyz, texture2D(gEdgeN, gEdgeUv).xyz, gE) * 2.0 - 1.0;
+        gt.xy *= gBump * (1.0 - 0.9 * gWet);
+        normal = normalize((viewMatrix * vec4(normalize(vec3(gt.x, gt.z, gt.y)), 0.0)).xyz);`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        ${lamps ? glowFragment('vGround') : ''}`);
+  };
+  material.customProgramCacheKey = () => `maze-floor-${ground.style}-${Boolean(lamps)}`;
+  const geometry = new THREE.PlaneGeometry(width, depth);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.set(width / 2, 0, depth / 2);
+  mesh.receiveShadow = true;
+  return { mesh, dispose: () => { geometry.dispose(); material.dispose(); mask.dispose(); } };
+}
+
+export const GROUND_STYLES = ['path', ...Object.keys(FLOORS)];
+
 function groundTextures(size, ground) {
   const key = JSON.stringify([size, ground.dirtColor, ground.grassColor, ground.seed]);
   if (!textureCache.has(key)) {
@@ -196,7 +454,9 @@ function groundMask(maze, ground) {
 }
 
 // A worn dirt path down the corridors, grass and leaves along the hedges, darker damp patches.
-export function buildGround(maze, cell, ground, graphics) {
+// Other styles: see buildStoneFloor.
+export function buildGround(maze, cell, ground, graphics, lamps = null) {
+  if (FLOORS[ground.style]) return buildStoneFloor(maze, cell, ground, graphics, lamps);
   const [dirt, dirtN, grass, grassN] = groundTextures(graphics.ground, ground);
   const mask = groundMask(maze, ground);
   const width = maze.width * cell, depth = maze.height * cell;

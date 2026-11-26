@@ -7,9 +7,9 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
 export const GRAPHICS_LEVELS = ['low', 'medium', 'high'];
 export const GRAPHICS = {
-  low: { name: 'low', shadows: 0, post: false, mist: false, stars: 0.4, fireflies: 0.4, pixelRatio: 1, lights: 1, ground: 256 },
-  medium: { name: 'medium', shadows: 1024, post: true, mist: true, stars: 0.75, fireflies: 0.75, pixelRatio: 1.5, lights: 2, ground: 512 },
-  high: { name: 'high', shadows: 2048, post: true, mist: true, stars: 1, fireflies: 1, pixelRatio: 2, lights: 4, ground: 1024 },
+  low: { name: 'low', shadows: 0, post: false, mist: false, stars: 0.4, fireflies: 0.4, pixelRatio: 1, lights: 1, ground: 256, lamps: 2, lampShadows: 0, particles: 0.35, ceiling: 0.5, props: 0.5 },
+  medium: { name: 'medium', shadows: 1024, post: true, mist: true, stars: 0.75, fireflies: 0.75, pixelRatio: 1.5, lights: 2, ground: 512, lamps: 3, lampShadows: 0, particles: 0.7, ceiling: 1, props: 1 },
+  high: { name: 'high', shadows: 2048, post: true, mist: true, stars: 1, fireflies: 1, pixelRatio: 2, lights: 4, ground: 1024, lamps: 5, lampShadows: 512, particles: 1, ceiling: 1, props: 1 },
 };
 
 // A first guess for players who never chose: software renderers, old integrated chips and tiny devices start on Low.

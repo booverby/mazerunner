@@ -81,6 +81,9 @@ function propSpots(maze, place, blocked) {
           if (maze.isWall(x + dx, z) && maze.isWall(x, z + dz)) spots.push({ x, z, dx, dz, push: 0.3, corner: true });
       } else if (place === 'wall') {
         for (const [dx, dz] of walls) spots.push({ x, z, dx, dz, push: 0.36 });
+      } else if (place === 'ceiling') {
+        const [dx, dz] = walls[0] ?? [0, 0];
+        spots.push({ x, z, dx, dz, push: 0.22, hang: true });
       } else if (place === 'open' && walls.length === 0) {
         const diag = [[1, 1], [1, -1], [-1, 1], [-1, -1]].find(([dx, dz]) => maze.isWall(x + dx, z + dz));
         if (diag) spots.push({ x, z, dx: diag[0], dz: diag[1], push: 0.3, corner: true });
@@ -98,7 +101,7 @@ function shuffle(list, rng) {
 }
 
 // Blender props listed in decor.props. Missing files are skipped with one warning.
-async function addProps(maze, config, { group, own, rng, used, load, graphics }) {
+async function addProps(maze, config, { group, own, rng, used, load, graphics, ceiling, extras }) {
   const { cell } = config.size;
   const list = Array.isArray(config.decor?.props) ? config.decor.props : [];
   const keep = [maze.start, maze.exit, ...maze.keys, ...maze.doors, ...maze.movers, ...maze.hides];
@@ -117,7 +120,9 @@ async function addProps(maze, config, { group, own, rng, used, load, graphics })
     const model = models[n];
     if (!model) return;
     // Small mazes may lack dead ends or open squares; corners and then plain hedge sides take the rest.
-    const spots = [prop.place ?? 'wall', 'corner', 'wall'].flatMap((place) => shuffle(propSpots(maze, place, blocked), rng));
+    const hangs = prop.place === 'ceiling';
+    if (hangs && !ceiling) return;
+    const spots = (hangs ? ['ceiling'] : [prop.place ?? 'wall', 'corner', 'wall']).flatMap((place) => shuffle(propSpots(maze, place, blocked), rng));
     let placed = 0;
     for (const spot of spots) {
       if (placed >= (prop.count ?? 1)) break;
@@ -130,12 +135,14 @@ async function addProps(maze, config, { group, own, rng, used, load, graphics })
       const facing = Math.atan2(-spot.dx, -spot.dz);
       holder.rotation.y = spot.corner || prop.turn === 'random' ? facing + (rng() - 0.5) * 1.2 : facing;
       holder.position.set((spot.x + 0.5 + spot.dx * spot.push) * cell, 0, (spot.z + 0.5 + spot.dz * spot.push) * cell);
+      // Hanging props have their origin at the top and hang from the ceiling just above them.
+      if (spot.hang) holder.position.y = ceiling.heightAt(holder.position.x, holder.position.z) + 0.1;
       group.add(holder);
-      if (!prop.light) continue;
+      if (!prop.light) { extras.push(holder); continue; }
       holder.updateMatrixWorld(true);
       let lamp = null;
       holder.traverse((o) => {
-        if (!lamp && o.isMesh && [o.material].flat().some((m) => m?.name === 'LampGlow')) lamp = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3());
+        if (!lamp && o.isMesh && [o.material].flat().some((m) => m?.name === (prop.light.material ?? 'LampGlow') || /Glow$/.test(m?.name ?? ''))) lamp = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3());
       });
       if (!lamp) {
         const box = new THREE.Box3().setFromObject(holder);
@@ -217,19 +224,24 @@ function addFireflies(maze, config, { group, own, rng }) {
 
 // Cartoon props in the corners of floor cells, next to a wall, plus Blender props and fireflies.
 // They are only for looks and block nothing.
-export async function createDecor(maze, config, { load = null, graphics = null } = {}) {
+// avoid: "x,z" cells that are already taken (by lamps). ceiling: lets props with "place": "ceiling" hang.
+export async function createDecor(maze, config, { load = null, graphics = null, avoid = [], ceiling = null } = {}) {
   const { cell } = config.size;
   const want = { pumpkins: 0, graves: 0, seed: 1, ...config.decor };
   const group = new THREE.Group();
   const owned = [];
   const own = (thing) => { owned.push(thing); return thing; };
   const total = Math.max(0, Math.round(want.pumpkins)) + Math.max(0, Math.round(want.graves));
-  const used = new Set();
+  const used = new Set(avoid);
   let flies = null;
+  const extras = [];
   const result = {
     group,
     lights: [],
+    // Low graphics shows only some of the props that carry no light.
     setGraphics(preset) {
+      const share = preset.props ?? 1;
+      extras.forEach((prop, i) => { prop.visible = Math.floor((i + 1) * share) > Math.floor(i * share); });
       flies?.points.geometry.setDrawRange(0, Math.round(flies.total * preset.fireflies));
     },
     update(dt, pixelRatio) {
@@ -245,7 +257,7 @@ export async function createDecor(maze, config, { load = null, graphics = null }
   };
   const rng = seeded(want.seed * 131 + 7);
   const finish = async () => {
-    result.lights = await addProps(maze, config, { group, own, rng, used, load, graphics });
+    result.lights = await addProps(maze, config, { group, own, rng, used, load, graphics, ceiling, extras });
     flies = addFireflies(maze, config, { group, own, rng });
     if (graphics) result.setGraphics(graphics);
     return result;
@@ -256,7 +268,7 @@ export async function createDecor(maze, config, { load = null, graphics = null }
   const spots = [];
   for (let z = 0; z < maze.height; z++)
     for (let x = 0; x < maze.width; x++) {
-      if (maze.isWall(x, z) || taken.has(`${x},${z}`)) continue;
+      if (maze.isWall(x, z) || taken.has(`${x},${z}`) || used.has(`${x},${z}`)) continue;
       for (const [dx, dz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
         if (maze.isWall(x + dx, z) && maze.isWall(x, z + dz)) spots.push({ x, z, dx, dz });
       }
@@ -291,6 +303,7 @@ export async function createDecor(maze, config, { load = null, graphics = null }
     prop.scale.setScalar(size);
     prop.position.set((spot.x + 0.5 + spot.dx * 0.33) * cell, 0, (spot.z + 0.5 + spot.dz * 0.33) * cell);
     group.add(prop);
+    extras.push(prop);
     used.add(`${spot.x},${spot.z}`);
   });
   return finish();

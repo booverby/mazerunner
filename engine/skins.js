@@ -15,8 +15,9 @@ export function readSkins(config) {
 }
 
 const VIEW_FOV = 60;
-// Gentle distance falloff and a fully soft edge keep close hedges from turning into a flat bright disc.
-const BEAM = { intensity: 70, distance: 40, angle: 0.7, penumbra: 1, decay: 1.3, near: 2.2 };
+// A low intensity with linear falloff lights a wall at 1 m without burning it white and still reaches about 15 m.
+const BEAM_DEFAULT = { intensity: 11, distance: 22, angle: 0.7, penumbra: 1, decay: 1, near: 2.2 };
+let BEAM = { ...BEAM_DEFAULT };
 
 // How far the beam travels before it meets a hedge or the floor, in metres (up to BEAM.near).
 function beamReach(player) {
@@ -105,6 +106,11 @@ export function createLantern() {
     camera,
     lights: [world, beam, beam.target],
     get flashlight() { return flashlight; },
+    // look.flashlight: { intensity, distance, decay } lets a level use a stronger or weaker beam.
+    setBeam(settings = {}) {
+      BEAM = { ...BEAM_DEFAULT, ...settings };
+      Object.assign(beam, { distance: BEAM.distance, decay: BEAM.decay });
+    },
     // Dark levels swap the lantern for a flashlight.
     setFlashlight(on) {
       if (flashlight === Boolean(on)) return;
@@ -157,7 +163,7 @@ export function createLantern() {
       world.intensity = flashlight ? 0.5 : 9 * waver;
       world.distance = flashlight ? 5 : 11;
       // Like eyes adjusting: the beam dims when a hedge is right in front of it, so it never washes out.
-      const want = flashlight ? Math.max(0.12, (beamReach(player) / BEAM.near) ** 1.6) : 1;
+      const want = flashlight ? Math.max(0.25, (beamReach(player) / BEAM.near) ** 1.4) : 1;
       glare += (want - glare) * Math.min(1, dt * 6);
       beam.intensity = flashlight ? BEAM.intensity * glare * (0.97 + 0.03 * waver) : 0;
       // The beam sways a little with each step.

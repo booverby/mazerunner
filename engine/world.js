@@ -6,7 +6,10 @@ import { createMonsters } from './monsters.js';
 import { guideMaterials } from './skins.js';
 import { createDecor } from './decor.js';
 import { createSky, moonDirection } from './sky.js';
-import { buildGround, buildMist } from './ground.js';
+import { buildGround, buildMist, GROUND_STYLES } from './ground.js';
+import { buildCeiling } from './ceiling.js';
+import { createLamps } from './lamps.js';
+import { createParticles } from './particles.js';
 import { GRAPHICS } from './post.js';
 
 const loader = new GLTFLoader();
@@ -38,12 +41,46 @@ function fitToCell(model, cell, height) {
   return holder;
 }
 
+// Keeps a model at its own size (times scale), centred and on the floor, pushed offset metres towards its back (-Z).
+function atScale(model, scale, offset) {
+  model.scale.multiplyScalar(scale);
+  const box = new THREE.Box3().setFromObject(model);
+  const center = box.getCenter(new THREE.Vector3());
+  model.position.x -= center.x;
+  model.position.z -= center.z + offset;
+  model.position.y -= box.min.y;
+  return new THREE.Group().add(model);
+}
+
+// The highest point of the wall mesh in each cell, so a ceiling can rest exactly on the walls.
+function topsOf(geometry, cell) {
+  const tops = new Map();
+  const at = geometry.attributes.position;
+  for (let i = 0; i < at.count; i++) {
+    const key = `${Math.floor(at.getX(i) / cell)},${Math.floor(at.getZ(i) / cell)}`;
+    tops.set(key, Math.max(tops.get(key) ?? 0, at.getY(i)));
+  }
+  return tops;
+}
+
+// Turns each hiding place so its back (-Z) faces a wall, the far end of a dead end when there is one.
+function faceHidesToWalls(maze, cell, group) {
+  const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  for (const h of maze.hides) {
+    const walls = sides.filter(([dx, dz]) => maze.isWall(h.x + dx, h.z + dz));
+    if (!walls.length) continue;
+    const [wx, wz] = walls.find(([dx, dz]) => !maze.isWall(h.x - dx, h.z - dz)) ?? walls[0];
+    const prop = group.children.find((o) => o.position.x === (h.x + 0.5) * cell && o.position.z === (h.z + 0.5) * cell && o.position.y === 0);
+    if (prop) prop.rotation.y = Math.atan2(-wx, -wz);
+  }
+}
+
 // A soft sky-to-ground surrounding for glossy walls and floors to mirror.
-function buildSurroundings(renderer, sky, ground) {
+function buildSurroundings(renderer, sky, ground, whiten = 0.5) {
   const maker = new THREE.PMREMGenerator(renderer);
   const room = new THREE.Scene();
   const ball = new THREE.SphereGeometry(10, 24, 16);
-  const top = new THREE.Color(sky).lerp(new THREE.Color('#ffffff'), 0.5);
+  const top = new THREE.Color(sky).lerp(new THREE.Color('#ffffff'), whiten);
   const low = new THREE.Color(ground);
   const colors = [];
   const at = ball.attributes.position;
@@ -78,14 +115,17 @@ function tint(material) {
 // guideColor tints the exit's glow; setGuideColor() changes it later.
 // dark: only what the player's light reaches is visible. monsterUrl: an uploaded monster model, used before the game's own.
 // look.sky is either a plain colour or a sky section such as { "style": "night", ... }.
+// look.ceiling roofs the level over (then there is no sky or sun); look.lamps adds torches or crystals, look.particles dust, snow and wisps.
 export async function buildWorld(scene, maze, config, gameUrl, { guideColor = config.look.exit, dark = false, renderer = null, monsterUrl = null, graphics = GRAPHICS.medium } = {}) {
   const { cell, wallHeight } = config.size;
   const skyConfig = config.look.sky && typeof config.look.sky === 'object' ? config.look.sky : null;
-  const night = skyConfig?.style === 'night';
+  const ceilingConfig = config.look.ceiling && typeof config.look.ceiling === 'object' ? config.look.ceiling : null;
+  const night = skyConfig?.style === 'night' && !ceilingConfig;
   const look = { ...config.look, sky: skyConfig ? (skyConfig.horizonColor ?? '#2a2550') : config.look.sky };
   const models = config.models ?? {};
   const walls = config.walls ?? {};
   const style = wallStyle(config);
+  const hideScale = Number(models.hideScale) > 0 ? Number(models.hideScale) : null;
   const centerOf = (c) => new THREE.Vector3((c.x + 0.5) * cell, 0, (c.z + 0.5) * cell);
   const root = new THREE.Group();
   const owned = [];
@@ -99,19 +139,21 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
     maze.monsters.length && (monsterUrl || models.monster)
       ? loadModel(monsterUrl ?? gameUrl + models.monster).catch((error) => { console.warn('Could not load the monster model.', error); return null; })
       : null,
-    models.hide && maze.hides.length ? loadModel(gameUrl + models.hide) : null,
+    models.hide && maze.hides.length
+      ? loadModel(gameUrl + models.hide).catch((error) => { console.warn(`Hiding place model "${models.hide}" is missing, so the built-in one is used.`, error?.message ?? error); return null; })
+      : null,
   ]);
 
   const dim = dark ? (look.darkLight ?? 0.03) : 1;
   const sun = night
     ? new THREE.DirectionalLight(skyConfig.moonLightColor ?? '#9fb0ff', skyConfig.moonLight ?? 0.6)
-    : new THREE.DirectionalLight(look.sunColor ?? '#ffffff', dark ? 0 : (look.sunIntensity ?? 1.5));
+    : new THREE.DirectionalLight(look.sunColor ?? '#ffffff', dark || ceilingConfig ? 0 : (look.sunIntensity ?? 1.5));
   sun.position.set(3, 10, 5);
   root.add(new THREE.HemisphereLight(look.skyLight ?? '#ffffff', look.groundLight ?? '#444455', (look.lightIntensity ?? 2) * dim), sun, sun.target);
   const sky = night ? createSky(skyConfig, graphics) : null;
   if (sky) root.add(sky.group);
   // The moon (or the sun, when look.shadows is on) casts shadows; the shadow camera hugs the maze so they stay sharp.
-  const shadows = night || look.shadows === true;
+  const shadows = !ceilingConfig && (night || look.shadows === true);
   const width = maze.width * cell, depth = maze.height * cell;
   const middle = new THREE.Vector3(width / 2, 0, depth / 2);
   const reach = Math.hypot(width, depth) / 2 + wallHeight * 2;
@@ -136,14 +178,21 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
     sun.shadow.map = null;
   };
 
-  const shine = !dark && renderer && look.reflections > 0 ? own(buildSurroundings(renderer, look.sky, look.floor)) : null;
+  // Under a ceiling the reflections mirror the ceiling's own colour, so they work in the dark too.
+  const dim3 = (color) => new THREE.Color(color).multiplyScalar(look.reflectionLight ?? 0.3);
+  const shine = renderer && look.reflections > 0 && (ceilingConfig || !dark)
+    ? own(ceilingConfig ? buildSurroundings(renderer, dim3(ceilingConfig.color ?? look.floor), dim3(look.floor), 0) : buildSurroundings(renderer, look.sky, look.floor))
+    : null;
   const mirror = (material) => {
     if (shine) Object.assign(material, { envMap: shine.texture, envMapIntensity: look.reflections });
     return material;
   };
 
-  if (look.ground?.style === 'path') {
-    const ground = own(buildGround(maze, cell, look.ground, graphics));
+  const lamps = await createLamps(maze, config, { load: (file) => loadModel(gameUrl + file), graphics });
+  if (lamps) root.add(lamps.group);
+  if (GROUND_STYLES.includes(look.ground?.style)) {
+    const ground = own(buildGround(maze, cell, look.ground, graphics, lamps));
+    if (look.ground.style !== 'path') mirror(ground.mesh.material);
     root.add(ground.mesh);
   } else {
     const floor = new THREE.Mesh(
@@ -161,6 +210,7 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
   const wallColor = walls.color ?? look.wall;
   const movingColor = walls.movingColor ?? new THREE.Color(wallColor).multiplyScalar(0.72).getStyle();
   let moverTemplate = null;
+  let wallTops = null;
   if (style === 'model') {
     const template = fitToCell(wallModel, cell, wallHeight);
     for (const w of maze.walls) {
@@ -176,6 +226,7 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
   } else if (style === 'smooth') {
     if (maze.walls.length) {
       const mesh = buildSmoothWalls(maze, config.size, { ...walls, color: wallColor });
+      wallTops = topsOf(mesh.geometry, cell);
       own(mesh.geometry);
       mirror(own(mesh.material));
       root.add(mesh);
@@ -209,10 +260,15 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
     moverTemplate = new THREE.Mesh(box, material(movingColor));
   }
 
+  const ceiling = ceilingConfig ? own(buildCeiling(maze, config.size, ceilingConfig, {
+    heightVariation: walls.heightVariation ?? 0, lamps, graphics, wallTop: wallTops ? (x, z) => wallTops.get(`${x},${z}`) : null,
+  })) : null;
+  if (ceiling) root.add(ceiling.group);
+
   let exit;
   let guideMats;
   if (exitModel) {
-    exit = fitToCell(exitModel, cell * 0.6, config.size.exitHeight ?? wallHeight * 0.8);
+    exit = fitToCell(exitModel, cell * 0.6, Math.min(config.size.exitHeight ?? wallHeight * 0.8, ceiling ? ceiling.base - 0.1 : Infinity));
     guideMats = guideMaterials(exit, own);
   } else {
     const gemMaterial = own(new THREE.MeshStandardMaterial({ color: look.exit, emissive: look.exit, emissiveIntensity: 0.6 }));
@@ -247,15 +303,20 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
     solid: (x, z) => entities.blocksMonster(x, z),
     opaque: (x, z) => entities.blocks(x, z),
     monsterModel: monsterModel && fitToCell(monsterModel, cell * 0.5, 2.2),
-    hideModel: hideModel && fitToCell(hideModel, cell, wallHeight),
+    hideModel: hideModel && (hideScale ? atScale(hideModel, hideScale, models.hideOffset ?? 0) : fitToCell(hideModel, cell, wallHeight)),
   });
+  if (hideModel && hideScale) faceHidesToWalls(maze, cell, monsters.group);
   entities.occupied = monsters.occupies;
   root.add(monsters.group);
 
-  const decor = await createDecor(maze, config, { load: (file) => loadModel(gameUrl + file), graphics });
+  const decor = await createDecor(maze, config, {
+    load: (file) => loadModel(gameUrl + file), graphics, ceiling, avoid: lamps ? lamps.spots.map((l) => `${l.cell.x},${l.cell.z}`) : [],
+  });
   root.add(decor.group);
+  const particles = createParticles(maze, config, { ceiling, lamps, graphics });
+  if (particles) root.add(particles.group);
 
-  if (shadows) {
+  if (shadows || lamps) {
     root.traverse((o) => {
       if (!o.isMesh && !o.isInstancedMesh) return;
       o.receiveShadow = true;
@@ -266,7 +327,9 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
   }
 
   const background = new THREE.Color(dark ? (look.darkSky ?? '#020203') : look.sky);
-  const fogColor = night ? new THREE.Color(skyConfig.fogColor ?? (dark ? '#06060e' : look.sky)) : background;
+  const fogColor = look.fogColor ? new THREE.Color(look.fogColor)
+    : night ? new THREE.Color(skyConfig.fogColor ?? (dark ? '#06060e' : look.sky)) : background;
+  if (ceiling) background.copy(fogColor);
   const fog = new THREE.Fog(fogColor, 1, dark ? (look.darkFogDistance ?? 34) : look.fogDistance);
   scene.add(root);
   scene.background = background;
@@ -276,6 +339,9 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
     setShadows(preset);
     sky?.setGraphics(preset);
     decor.setGraphics(preset);
+    lamps?.setGraphics(preset);
+    ceiling?.setGraphics(preset);
+    particles?.setGraphics(preset);
     if (mist) mist.mesh.visible = preset.mist;
   };
   setGraphics(graphics);
@@ -291,6 +357,8 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
       sky?.update(dt, camera, pixelRatio);
       mist?.update(dt);
       decor.update(dt, pixelRatio);
+      lamps?.update(dt, camera, pixelRatio);
+      particles?.update(dt, camera, pixelRatio);
     },
     dispose() {
       scene.remove(root);
@@ -300,6 +368,8 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
       entities.dispose();
       monsters.dispose();
       decor.dispose();
+      lamps?.dispose();
+      particles?.dispose();
       sky?.dispose();
       // Model clones share geometry and textures with the cache, so only what this level created is freed.
       for (const thing of owned) thing.dispose();

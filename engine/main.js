@@ -505,6 +505,7 @@ async function start() {
   const applyLook = (look) => {
     renderer.toneMapping = TONE_MAPPING[look.toneMapping] ?? THREE.NeutralToneMapping;
     renderer.toneMappingExposure = look.exposure ?? 1;
+    lantern.setBeam(look.flashlight);
     post.setLook(look);
   };
   // Loads run one after another so two quick requests can never build into the scene at the same time.
