@@ -10,6 +10,7 @@ import { createLantern, readSkins } from './skins.js';
 import { createMenu } from './menu.js';
 import { createSettings, SETTING_RANGES } from './settings.js';
 import { createProgress } from './progress.js';
+import { createPost, detectGraphics, GRAPHICS, GRAPHICS_LEVELS } from './post.js';
 
 const TEXT_DEFAULTS = {
   controls: 'W A S D to move, mouse to look\nShift to sprint, M for the map\nEsc to pause',
@@ -57,6 +58,10 @@ const TEXT_DEFAULTS = {
   soundVolume: 'Sound effects volume',
   chooseTheme: 'Choose a theme',
   admin: 'Admin',
+  graphics: 'Graphics',
+  graphicsLow: 'Low',
+  graphicsMedium: 'Medium',
+  graphicsHigh: 'High',
 };
 const FLASH_TIME = 0.5;
 const TICK = 0.05;
@@ -125,6 +130,7 @@ async function start() {
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   document.body.prepend(renderer.domElement);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(SETTING_RANGES.fov.fallback, 1, 0.1, 500);
@@ -133,8 +139,12 @@ async function start() {
   camera.add(...lantern.lights);
   scene.add(camera);
   renderer.autoClear = false;
+  const post = createPost(renderer, scene, camera);
+  let graphics = GRAPHICS.medium;
+  let graphicsLevel = -1;
   const resize = () => {
     renderer.setSize(innerWidth, innerHeight);
+    post.setSize();
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
     lantern.resize(camera.aspect);
@@ -159,7 +169,23 @@ async function start() {
   let strideHeard = 0;
   let tickHeard = Infinity;
   const canvas = renderer.domElement;
-  const settings = createSettings(gameName, config.player, ({ fov, mouseSensitivity, musicVolume, soundVolume }) => {
+  // Low, Medium or High: pixel ratio, post effects, shadows, mist and counts change at once.
+  const applyGraphics = (level) => {
+    const next = GRAPHICS[GRAPHICS_LEVELS[level]] ?? GRAPHICS.medium;
+    const shadowsChanged = renderer.shadowMap.enabled !== next.shadows > 0;
+    graphics = next;
+    graphicsLevel = level;
+    renderer.setPixelRatio(Math.min(devicePixelRatio, next.pixelRatio));
+    renderer.shadowMap.enabled = next.shadows > 0;
+    if (shadowsChanged) scene.traverse((o) => { for (const m of [o.material ?? []].flat()) m.needsUpdate = true; });
+    post.setEnabled(next.post);
+    resize();
+    world?.setGraphics(next);
+  };
+  const autoGraphics = config.graphics?.default && config.graphics.default !== 'auto' ? config.graphics.default : detectGraphics(renderer);
+  const playerDefaults = { ...config.player, graphics: Math.max(0, GRAPHICS_LEVELS.indexOf(autoGraphics)) };
+  const settings = createSettings(gameName, playerDefaults, ({ fov, mouseSensitivity, musicVolume, soundVolume, graphics: level }) => {
+    if (level !== graphicsLevel) applyGraphics(level);
     camera.fov = fov;
     camera.updateProjectionMatrix();
     player.mouseSensitivity = mouseSensitivity;
@@ -202,8 +228,11 @@ async function start() {
     themes: { enumerable: true, get: () => themes.map(({ id, name }) => ({ id, name })) },
     dark: { enumerable: true, get: () => lantern.flashlight },
     soundOn: { enumerable: true, get: () => sounds.running },
+    graphics: { enumerable: true, get: () => graphics.name },
+    holes: { enumerable: true, get: () => (game.maze?.holes ?? []).map(({ x, z, axis }) => ({ x, z, axis })) },
     urgent: { enumerable: true, get: () => rules.timeLimit > 0 && rules.timeLimit - game.time <= rules.timeLimit * 0.2 },
   });
+  Object.defineProperty(game, 'view', { value: { renderer, scene, camera } });
   window.game = game;
 
   // Some embedded browsers refuse mouse capture; arrow keys still turn the view.
@@ -294,6 +323,12 @@ async function start() {
     return true;
   };
   game.setSkin(skin.id);
+  game.setGraphics = (level) => {
+    const index = typeof level === 'number' ? level : GRAPHICS_LEVELS.indexOf(String(level).toLowerCase());
+    if (!GRAPHICS_LEVELS[index]) return false;
+    settings.set('graphics', index);
+    return true;
+  };
 
   const showMainMenu = () => screen({
     title: config.title,
@@ -415,9 +450,10 @@ async function start() {
         slider('mouseSensitivity', (v) => `${v.toFixed(1)}x`),
         slider('musicVolume', (v) => `${v}%`),
         slider('soundVolume', (v) => `${v}%`),
+        slider('graphics', (v) => [text.graphicsLow, text.graphicsMedium, text.graphicsHigh][v]),
       ],
       buttons: [
-        { label: text.resetSettings, onClick: () => { settings.reset(); openSettings(back, 4); } },
+        { label: text.resetSettings, onClick: () => { settings.reset(); openSettings(back, 5); } },
         { label: text.back, onClick: back },
       ],
       focus,
@@ -449,7 +485,7 @@ async function start() {
     if (!response.ok) throw new Error(`Could not load the maze file "${level.maze}".`);
     const maze = parseMaze(await response.text());
     const next = await buildWorld(scene, maze, levelCfg, gameUrl, {
-      guideColor: skin.guideLight ?? levelCfg.look.exit, dark, renderer, monsterUrl,
+      guideColor: skin.guideLight ?? levelCfg.look.exit, dark, renderer, monsterUrl, graphics,
     });
     world?.dispose();
     world = next;
@@ -457,6 +493,7 @@ async function start() {
     builtAs = builtNow;
     rules = levelCfg.rules;
     lantern.setFlashlight(dark);
+    applyLook(levelCfg.look);
     sounds.load(soundFiles, { silly: Boolean(active.silly) });
     sounds.setVolume(settings.soundVolume / 100);
     mapPeek = createMapPeek(levelCfg.abilities.mapPeek);
@@ -464,6 +501,12 @@ async function start() {
     player.setLevel(maze, levelCfg, (x, z) => maze.isWall(x, z) || next.entities.blocks(x, z));
     Object.assign(game, { maze, levelConfig: levelCfg, time: 0 });
   }
+  const TONE_MAPPING = { none: THREE.NoToneMapping, neutral: THREE.NeutralToneMapping, aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping };
+  const applyLook = (look) => {
+    renderer.toneMapping = TONE_MAPPING[look.toneMapping] ?? THREE.NeutralToneMapping;
+    renderer.toneMappingExposure = look.exposure ?? 1;
+    post.setLook(look);
+  };
   // Loads run one after another so two quick requests can never build into the scene at the same time.
   let loadQueue = Promise.resolve();
   const queueLevel = (index) => (loadQueue = loadQueue.catch(() => {}).then(() => prepareLevel(index)));
@@ -704,7 +747,10 @@ async function start() {
   };
   mapCanvas.setAttribute('aria-label', text.mapLabel);
   const tick = (dt) => {
-    if (world) world.exit.rotation.y += dt;
+    if (world) {
+      world.exit.rotation.y += dt;
+      world.update(dt, camera, renderer.getPixelRatio());
+    }
     if (game.state === 'playing') simulate(dt);
     // A hunt shakes the view a little.
     const fear = game.state === 'playing' && !reducedMotion.matches ? world.monsters.danger : 0;
@@ -723,9 +769,9 @@ async function start() {
 
   const frames = new THREE.Clock();
   renderer.setAnimationLoop(() => {
-    tick(Math.min(frames.getDelta(), TICK));
-    renderer.clear();
-    renderer.render(scene, camera);
+    const dt = Math.min(frames.getDelta(), TICK);
+    tick(dt);
+    post.render(dt);
     if (world) lantern.render(renderer);
   });
 }

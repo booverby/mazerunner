@@ -6,6 +6,8 @@
   "player": { "speed": 5, "turnSpeed": 2.2, "eyeHeight": 1.6, "radius": 0.5, "fov": 75, "mouseSensitivity": 1,
     "sprintSpeed": 8.5, "stamina": 4, "staminaRegen": 1, "staminaRegenDelay": 1, "staminaMinToStart": 0.5 },
 
+  "graphics": { "default": "auto" },
+
   "abilities": {
     "mapPeek": { "enabled": true, "duration": 3, "cooldown": 20, "showMonsters": false },
     "sprint": { "enabled": true }
@@ -65,11 +67,26 @@
       "levels": {
         "garden": {
           "name": "Haunted garden",
-          "look": { "floor": "#1f2a1c", "sky": "#141026", "fogDistance": 30 },
-          "walls": { "color": "#46552c", "colorVariation": 0.55, "crumble": 0.3, "heightVariation": 0.3, "seed": 13 },
+          "look": { "floor": "#1f2a1c", "fogDistance": 30, "toneMapping": "aces", "exposure": 1.1,
+            "sky": { "style": "night", "moon": true, "stars": 400, "clouds": 0.4, "moonColor": "#e4e9ff", "horizonColor": "#2b2756", "zenithColor": "#05061a",
+              "moonAzimuth": 215, "moonElevation": 30, "moonLight": 1.6, "moonLightColor": "#9fb0ff", "fogColor": "#07071a" },
+            "ground": { "style": "path", "dirtColor": "#4a3a2a", "grassColor": "#24321c", "grassWidth": 0.3, "damp": 0.25, "seed": 9 },
+            "mist": 0.5, "mistColor": "#8d97bf",
+            "bloom": 0.55, "bloomThreshold": 0.85, "vignette": 0.35, "grain": 0.03 },
+          "models": { "hide": "models/haunted/hide_bush.glb" },
+          "walls": { "pattern": "hedge", "color": "#35432a", "saturation": 0.7, "colorVariation": 0.45, "bumpiness": 0.25, "crumble": 0.1,
+            "heightVariation": 0.2, "seed": 13, "depthShade": 0.65, "fringe": 1.3, "fringeSize": 0.42, "holeShade": 0.6,
+            "holes": { "count": 8, "seed": 5 } },
           "monsters": { "color": "#e9f3e4" },
           "hides": { "color": "#3a4a2a" },
-          "decor": { "pumpkins": 10, "graves": 3, "seed": 3 }
+          "decor": { "pumpkins": 10, "graves": 3, "seed": 3, "fireflies": 40,
+            "props": [
+              { "model": "models/haunted/lamp_post.glb", "count": 4, "place": "wall", "scale": 1, "light": { "color": "#ffb35a", "intensity": 6, "distance": 8 } },
+              { "model": "models/haunted/dead_tree.glb", "count": 3, "place": "deadend", "scale": 0.8, "turn": "random" },
+              { "model": "models/haunted/statue.glb", "count": 2, "place": "corner", "scale": 1 },
+              { "model": "models/haunted/crooked_bench.glb", "count": 2, "place": "wall", "scale": 1 },
+              { "model": "models/haunted/fence.glb", "count": 3, "place": "wall", "scale": 1 }
+            ] }
         },
         "dungeon": {
           "name": "Creepy crypt",
@@ -105,8 +122,9 @@
       "maze": "levels/garden.txt",
       "rules": { "timeLimit": 90 },
       "look": { "floor": "#3d4a2f", "sky": "#2b3a5c", "fogDistance": 40 },
-      "walls": { "style": "smooth", "color": "#3f7a35", "roughness": 0.95, "roundness": 0.9, "bumpiness": 0.35, "colorVariation": 0.35, "seed": 3,
-        "heightVariation": 0.18, "crumble": 0.12, "pattern": "leaves", "patternScale": 0.6, "patternStrength": 0.7 },
+      "walls": { "style": "smooth", "color": "#3f7a35", "roughness": 0.9, "roundness": 0.9, "bumpiness": 0.15, "colorVariation": 0.3, "seed": 3,
+        "heightVariation": 0.12, "crumble": 0.04, "pattern": "hedge", "patternScale": 0.65, "patternStrength": 0.9,
+        "normalStrength": 1, "depthShade": 0.5, "fringe": 0.8, "fringeSize": 0.45 },
       "pedestal": { "style": "stump", "color": "#6b4a2b" },
       "monsters": { "patrolSpeed": 1.8, "chaseSpeed": 4.8, "sightRange": 3, "patrolRadius": 4, "color": "#9a6fd6" },
       "hides": { "color": "#5a9a3a" }
@@ -182,6 +200,10 @@
     "musicVolume": "Music volume",
     "soundVolume": "Sound effects volume",
     "chooseTheme": "Choose a theme",
-    "admin": "Admin"
+    "admin": "Admin",
+    "graphics": "Graphics",
+    "graphicsLow": "Low",
+    "graphicsMedium": "Medium",
+    "graphicsHigh": "High"
   }
 }

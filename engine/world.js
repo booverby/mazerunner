@@ -5,6 +5,9 @@ import { createEntities } from './entities.js';
 import { createMonsters } from './monsters.js';
 import { guideMaterials } from './skins.js';
 import { createDecor } from './decor.js';
+import { createSky, moonDirection } from './sky.js';
+import { buildGround, buildMist } from './ground.js';
+import { GRAPHICS } from './post.js';
 
 const loader = new GLTFLoader();
 const modelCache = new Map();
@@ -74,9 +77,12 @@ function tint(material) {
 // Builds a level off-screen, then adds it to the scene. dispose() removes it and frees what it created.
 // guideColor tints the exit's glow; setGuideColor() changes it later.
 // dark: only what the player's light reaches is visible. monsterUrl: an uploaded monster model, used before the game's own.
-export async function buildWorld(scene, maze, config, gameUrl, { guideColor = config.look.exit, dark = false, renderer = null, monsterUrl = null } = {}) {
+// look.sky is either a plain colour or a sky section such as { "style": "night", ... }.
+export async function buildWorld(scene, maze, config, gameUrl, { guideColor = config.look.exit, dark = false, renderer = null, monsterUrl = null, graphics = GRAPHICS.medium } = {}) {
   const { cell, wallHeight } = config.size;
-  const { look } = config;
+  const skyConfig = config.look.sky && typeof config.look.sky === 'object' ? config.look.sky : null;
+  const night = skyConfig?.style === 'night';
+  const look = { ...config.look, sky: skyConfig ? (skyConfig.horizonColor ?? '#2a2550') : config.look.sky };
   const models = config.models ?? {};
   const walls = config.walls ?? {};
   const style = wallStyle(config);
@@ -97,9 +103,38 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
   ]);
 
   const dim = dark ? (look.darkLight ?? 0.03) : 1;
-  const sun = new THREE.DirectionalLight(look.sunColor ?? '#ffffff', dark ? 0 : (look.sunIntensity ?? 1.5));
+  const sun = night
+    ? new THREE.DirectionalLight(skyConfig.moonLightColor ?? '#9fb0ff', skyConfig.moonLight ?? 0.6)
+    : new THREE.DirectionalLight(look.sunColor ?? '#ffffff', dark ? 0 : (look.sunIntensity ?? 1.5));
   sun.position.set(3, 10, 5);
-  root.add(new THREE.HemisphereLight(look.skyLight ?? '#ffffff', look.groundLight ?? '#444455', (look.lightIntensity ?? 2) * dim), sun);
+  root.add(new THREE.HemisphereLight(look.skyLight ?? '#ffffff', look.groundLight ?? '#444455', (look.lightIntensity ?? 2) * dim), sun, sun.target);
+  const sky = night ? createSky(skyConfig, graphics) : null;
+  if (sky) root.add(sky.group);
+  // The moon (or the sun, when look.shadows is on) casts shadows; the shadow camera hugs the maze so they stay sharp.
+  const shadows = night || look.shadows === true;
+  const width = maze.width * cell, depth = maze.height * cell;
+  const middle = new THREE.Vector3(width / 2, 0, depth / 2);
+  const reach = Math.hypot(width, depth) / 2 + wallHeight * 2;
+  sun.target.position.copy(middle);
+  sun.position.copy(middle).addScaledVector(night ? moonDirection(skyConfig) : sun.position.clone().normalize(), reach);
+  if (shadows) {
+    sun.updateMatrixWorld();
+    const view = new THREE.Matrix4().lookAt(sun.position, middle, new THREE.Vector3(0, 1, 0)).invert()
+      .multiply(new THREE.Matrix4().makeTranslation(-sun.position.x, -sun.position.y, -sun.position.z));
+    const box = new THREE.Box3();
+    for (const x of [0, width]) for (const y of [0, wallHeight * 1.6]) for (const z of [0, depth]) box.expandByPoint(new THREE.Vector3(x, y, z).applyMatrix4(view));
+    Object.assign(sun.shadow.camera, { left: box.min.x, right: box.max.x, bottom: box.min.y, top: box.max.y, near: Math.max(0.1, -box.max.z - 1), far: -box.min.z + 1 });
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.04;
+  }
+  const setShadows = (preset) => {
+    sun.castShadow = shadows && preset.shadows > 0;
+    if (!sun.castShadow || sun.shadow.mapSize.x === preset.shadows) return;
+    sun.shadow.mapSize.set(preset.shadows, preset.shadows);
+    sun.shadow.map?.dispose();
+    sun.shadow.map = null;
+  };
 
   const shine = !dark && renderer && look.reflections > 0 ? own(buildSurroundings(renderer, look.sky, look.floor)) : null;
   const mirror = (material) => {
@@ -107,13 +142,20 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
     return material;
   };
 
-  const floor = new THREE.Mesh(
-    own(new THREE.PlaneGeometry(maze.width * cell, maze.height * cell)),
-    mirror(own(new THREE.MeshStandardMaterial({ color: look.floor, roughness: look.floorRoughness ?? 1, metalness: look.floorMetalness ?? 0 }))),
-  );
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.set((maze.width * cell) / 2, 0, (maze.height * cell) / 2);
-  root.add(floor);
+  if (look.ground?.style === 'path') {
+    const ground = own(buildGround(maze, cell, look.ground, graphics));
+    root.add(ground.mesh);
+  } else {
+    const floor = new THREE.Mesh(
+      own(new THREE.PlaneGeometry(width, depth)),
+      mirror(own(new THREE.MeshStandardMaterial({ color: look.floor, roughness: look.floorRoughness ?? 1, metalness: look.floorMetalness ?? 0 }))),
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(width / 2, 0, depth / 2);
+    root.add(floor);
+  }
+  const mist = look.mist > 0 ? own(buildMist(maze, cell, look.mist, look.mistColor, look.mistBrightness)) : null;
+  if (mist) root.add(mist.mesh);
 
   // Moving walls get a darker tint of the wall colour so attentive players can spot them.
   const wallColor = walls.color ?? look.wall;
@@ -210,14 +252,33 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
   entities.occupied = monsters.occupies;
   root.add(monsters.group);
 
-  const decor = createDecor(maze, config);
+  const decor = await createDecor(maze, config, { load: (file) => loadModel(gameUrl + file), graphics });
   root.add(decor.group);
 
+  if (shadows) {
+    root.traverse((o) => {
+      if (!o.isMesh && !o.isInstancedMesh) return;
+      o.receiveShadow = true;
+      if (!o.material?.transparent) o.castShadow = true;
+    });
+    if (sky) sky.group.traverse((o) => { o.castShadow = o.receiveShadow = false; });
+    if (mist) mist.mesh.castShadow = mist.mesh.receiveShadow = false;
+  }
+
   const background = new THREE.Color(dark ? (look.darkSky ?? '#020203') : look.sky);
-  const fog = new THREE.Fog(background, 1, dark ? (look.darkFogDistance ?? 34) : look.fogDistance);
+  const fogColor = night ? new THREE.Color(skyConfig.fogColor ?? (dark ? '#06060e' : look.sky)) : background;
+  const fog = new THREE.Fog(fogColor, 1, dark ? (look.darkFogDistance ?? 34) : look.fogDistance);
   scene.add(root);
   scene.background = background;
   scene.fog = fog;
+
+  const setGraphics = (preset) => {
+    setShadows(preset);
+    sky?.setGraphics(preset);
+    decor.setGraphics(preset);
+    if (mist) mist.mesh.visible = preset.mist;
+  };
+  setGraphics(graphics);
 
   return {
     exit,
@@ -225,6 +286,12 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
     entities,
     monsters,
     setGuideColor,
+    setGraphics,
+    update(dt, camera, pixelRatio) {
+      sky?.update(dt, camera, pixelRatio);
+      mist?.update(dt);
+      decor.update(dt, pixelRatio);
+    },
     dispose() {
       scene.remove(root);
       if (scene.background === background) scene.background = null;
@@ -233,6 +300,7 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
       entities.dispose();
       monsters.dispose();
       decor.dispose();
+      sky?.dispose();
       // Model clones share geometry and textures with the cache, so only what this level created is freed.
       for (const thing of owned) thing.dispose();
       owned.length = 0;

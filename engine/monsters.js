@@ -35,6 +35,7 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
 // Walks the grid cells under the straight line between two points; false if any of them is opaque.
+// opaque(x, z, ax, az, bx, bz) also gets the line, so a hedge hole can let only lines through it pass.
 export function clearLine(ax, az, bx, bz, cell, opaque) {
   let x = Math.floor(ax / cell);
   let z = Math.floor(az / cell);
@@ -49,17 +50,25 @@ export function clearLine(ax, az, bx, bz, cell, opaque) {
   let nextX = dx ? (sx > 0 ? (x + 1) * cell - ax : ax - x * cell) / Math.abs(dx) : Infinity;
   let nextZ = dz ? (sz > 0 ? (z + 1) * cell - az : az - z * cell) / Math.abs(dz) : Infinity;
   for (let i = 0; i < 4096; i++) {
-    if (opaque(x, z)) return false;
+    if (opaque(x, z, ax, az, bx, bz)) return false;
     if (x === tx && z === tz) return true;
     if (nextX < nextZ) { nextX += stepX; x += sx; }
     else if (nextZ < nextX) { nextZ += stepZ; z += sz; }
     else {
       // Exactly through a corner: either side cell blocks the view.
-      if (opaque(x + sx, z) || opaque(x, z + sz)) return false;
+      if (opaque(x + sx, z, ax, az, bx, bz) || opaque(x, z + sz, ax, az, bx, bz)) return false;
       nextX += stepX; nextZ += stepZ; x += sx; z += sz;
     }
   }
   return true;
+}
+
+export function throughHole(hole, cell, ax, az, bx, bz) {
+  if (!hole || ax === undefined) return false;
+  const [a, b, da, db, c] = hole.axis === 'x' ? [ax, az, bx - ax, bz - az, hole.x] : [az, ax, bz - az, bx - ax, hole.z];
+  if (Math.abs(da) < 1e-9) return false;
+  const mid = ((hole.axis === 'x' ? hole.z : hole.x) + 0.5) * cell + hole.off;
+  return [c, c + 1].every((face) => Math.abs(b + ((face * cell - a) / da) * db - mid) < hole.r * 0.85);
 }
 
 // The monsters' decisions only: no Three.js and no page access, so it also runs in node.
@@ -73,8 +82,8 @@ export function createBrain(maze, settings, { cell, lives = 3, solid = () => fal
   const cellOf = (p) => ({ x: Math.floor(p.x / cell), z: Math.floor(p.z / cell) });
   const same = (a, b) => a.x === b.x && a.z === b.z;
   const free = (x, z) => !maze.isWall(x, z) && !solid(x, z);
-  // Low walls block walking but not sight.
-  const blind = (x, z) => (maze.isWall(x, z) && !maze.isLow?.(x, z)) || opaque(x, z);
+  // Low walls block walking but not sight; a hedge hole lets through lines that run through both of its openings.
+  const blind = (x, z, ax, az, bx, bz) => (maze.isWall(x, z) && !maze.isLow?.(x, z) && !throughHole(maze.holeAt?.(x, z), cell, ax, az, bx, bz)) || opaque(x, z);
   const hides = new Set((maze.hides ?? []).map((h) => `${h.x},${h.z}`));
   const isHide = (x, z) => hides.has(`${x},${z}`);
   const range = s.sightRange * cell;

@@ -3,6 +3,8 @@ export const SETTING_RANGES = {
   mouseSensitivity: { min: 0.2, max: 3, step: 0.1, fallback: 1 },
   musicVolume: { min: 0, max: 100, step: 1, fallback: 70 },
   soundVolume: { min: 0, max: 100, step: 1, fallback: 100 },
+  // 0 Low, 1 Medium, 2 High.
+  graphics: { min: 0, max: 2, step: 1, fallback: 1 },
 };
 
 const clamp = (name, value, fallback) => {

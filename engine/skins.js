@@ -15,6 +15,19 @@ export function readSkins(config) {
 }
 
 const VIEW_FOV = 60;
+// Gentle distance falloff and a fully soft edge keep close hedges from turning into a flat bright disc.
+const BEAM = { intensity: 70, distance: 40, angle: 0.7, penumbra: 1, decay: 1.3, near: 2.2 };
+
+// How far the beam travels before it meets a hedge or the floor, in metres (up to BEAM.near).
+function beamReach(player) {
+  if (!player.maze) return BEAM.near;
+  const dx = -Math.sin(player.yaw), dz = -Math.cos(player.yaw);
+  let reach = player.pitch < -0.05 ? (player.settings.eyeHeight ?? 1.6) / Math.sin(-player.pitch) : BEAM.near;
+  for (let d = 0.1; d < Math.min(reach, BEAM.near); d += 0.1) {
+    if (player.isSolid(Math.floor((player.x + dx * d) / player.cell), Math.floor((player.z + dz * d) / player.cell))) { reach = d; break; }
+  }
+  return Math.min(reach, BEAM.near);
+}
 const DEPTH = 0.62;
 
 // The lantern held at the lower right. It lives in its own small scene drawn after the level with a
@@ -32,7 +45,7 @@ export function createLantern() {
   const world = new THREE.PointLight(0xffffff, 9, 11, 1.6);
   world.position.set(0.3, -0.3, -0.5);
   // The flashlight beam for dark levels; it shines from the hand towards the middle of the view.
-  const beam = new THREE.SpotLight(0xffffff, 0, 46, 0.66, 0.75, 1.1);
+  const beam = new THREE.SpotLight(0xffffff, 0, BEAM.distance, BEAM.angle, BEAM.penumbra, BEAM.decay);
   beam.position.set(0.22, -0.18, 0);
   beam.target.position.set(0, -0.4, -12);
   let flashlight = false;
@@ -78,6 +91,7 @@ export function createLantern() {
   let bobAmp = 0;
   let lastStride = 0;
   let flicker = 0;
+  let glare = 1;
   const place = (aspect) => {
     // Keep the lantern inside the view on narrow (phone) screens too.
     const halfWidth = DEPTH * Math.tan(THREE.MathUtils.degToRad(VIEW_FOV / 2)) * aspect;
@@ -142,7 +156,10 @@ export function createLantern() {
       const waver = 0.94 + 0.06 * Math.sin(flicker * 9.1) * Math.sin(flicker * 5.3);
       world.intensity = flashlight ? 0.5 : 9 * waver;
       world.distance = flashlight ? 5 : 11;
-      beam.intensity = flashlight ? 150 * (0.97 + 0.03 * waver) : 0;
+      // Like eyes adjusting: the beam dims when a hedge is right in front of it, so it never washes out.
+      const want = flashlight ? Math.max(0.12, (beamReach(player) / BEAM.near) ** 1.6) : 1;
+      glare += (want - glare) * Math.min(1, dt * 6);
+      beam.intensity = flashlight ? BEAM.intensity * glare * (0.97 + 0.03 * waver) : 0;
       // The beam sways a little with each step.
       beam.target.position.x = Math.cos(phase / 2) * bobAmp * 14;
     },

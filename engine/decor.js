@@ -50,20 +50,207 @@ function graveTexture() {
   return t;
 }
 
-// Cartoon props in the corners of floor cells, next to a wall. They are only for looks and block nothing.
-export function createDecor(maze, config) {
+function glowTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const g = canvas.getContext('2d');
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.25, 'rgba(255,255,255,.45)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(canvas);
+}
+
+const warned = new Set();
+const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+// Where model props may stand. Each spot is a floor cell plus an offset towards a hedge, never the corridor centre.
+function propSpots(maze, place, blocked) {
+  const spots = [];
+  for (let z = 0; z < maze.height; z++)
+    for (let x = 0; x < maze.width; x++) {
+      if (maze.isWall(x, z) || blocked(x, z)) continue;
+      const walls = SIDES.filter(([dx, dz]) => maze.isWall(x + dx, z + dz));
+      if (place === 'deadend' && walls.length === 3) {
+        const [ox, oz] = SIDES.find(([dx, dz]) => !maze.isWall(x + dx, z + dz));
+        spots.push({ x, z, dx: -ox, dz: -oz, push: 0.3 });
+      } else if (place === 'corner') {
+        for (const [dx, dz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]])
+          if (maze.isWall(x + dx, z) && maze.isWall(x, z + dz)) spots.push({ x, z, dx, dz, push: 0.3, corner: true });
+      } else if (place === 'wall') {
+        for (const [dx, dz] of walls) spots.push({ x, z, dx, dz, push: 0.36 });
+      } else if (place === 'open' && walls.length === 0) {
+        const diag = [[1, 1], [1, -1], [-1, 1], [-1, -1]].find(([dx, dz]) => maze.isWall(x + dx, z + dz));
+        if (diag) spots.push({ x, z, dx: diag[0], dz: diag[1], push: 0.3, corner: true });
+      }
+    }
+  return spots;
+}
+
+function shuffle(list, rng) {
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+
+// Blender props listed in decor.props. Missing files are skipped with one warning.
+async function addProps(maze, config, { group, own, rng, used, load, graphics }) {
+  const { cell } = config.size;
+  const list = Array.isArray(config.decor?.props) ? config.decor.props : [];
+  const keep = [maze.start, maze.exit, ...maze.keys, ...maze.doors, ...maze.movers, ...maze.hides];
+  // The corridor cells on both sides of a see-through hedge hole stay clear, so nothing blocks the view.
+  const windows = new Set((maze.holes ?? []).flatMap(({ x, z, axis }) => (axis === 'x' ? [[x - 1, z], [x + 1, z]] : [[x, z - 1], [x, z + 1]]).map(([a, b]) => `${a},${b}`)));
+  const blocked = (x, z) => used.has(`${x},${z}`) || windows.has(`${x},${z}`) || keep.some((c) => Math.abs(c.x - x) <= 1 && Math.abs(c.z - z) <= 1);
+  const models = await Promise.all(list.map((prop) => (prop.model && load ? load(prop.model).catch((error) => {
+    if (!warned.has(prop.model)) console.warn(`Decor model "${prop.model}" is missing, so it is skipped.`, error?.message ?? error);
+    warned.add(prop.model);
+    return null;
+  }) : null)));
+  let lightsLeft = graphics?.lights ?? 2;
+  let glow = null;
+  const lights = [];
+  list.forEach((prop, n) => {
+    const model = models[n];
+    if (!model) return;
+    // Small mazes may lack dead ends or open squares; corners and then plain hedge sides take the rest.
+    const spots = [prop.place ?? 'wall', 'corner', 'wall'].flatMap((place) => shuffle(propSpots(maze, place, blocked), rng));
+    let placed = 0;
+    for (const spot of spots) {
+      if (placed >= (prop.count ?? 1)) break;
+      if (used.has(`${spot.x},${spot.z}`)) continue;
+      used.add(`${spot.x},${spot.z}`);
+      placed++;
+      const copy = placed === 1 ? model : model.clone();
+      const holder = new THREE.Group().add(copy);
+      holder.scale.setScalar((prop.scale ?? 1) * (1 + ((rng() - 0.5) * (prop.scaleVariation ?? 0.15))));
+      const facing = Math.atan2(-spot.dx, -spot.dz);
+      holder.rotation.y = spot.corner || prop.turn === 'random' ? facing + (rng() - 0.5) * 1.2 : facing;
+      holder.position.set((spot.x + 0.5 + spot.dx * spot.push) * cell, 0, (spot.z + 0.5 + spot.dz * spot.push) * cell);
+      group.add(holder);
+      if (!prop.light) continue;
+      holder.updateMatrixWorld(true);
+      let lamp = null;
+      holder.traverse((o) => {
+        if (!lamp && o.isMesh && [o.material].flat().some((m) => m?.name === 'LampGlow')) lamp = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3());
+      });
+      if (!lamp) {
+        const box = new THREE.Box3().setFromObject(holder);
+        lamp = box.getCenter(new THREE.Vector3()).setY(box.max.y - 0.2);
+      }
+      const color = prop.light.color ?? '#ffb35a';
+      if (lightsLeft-- > 0) {
+        const light = new THREE.PointLight(color, prop.light.intensity ?? 6, prop.light.distance ?? 8, 2);
+        light.position.copy(lamp);
+        lights.push(light);
+        group.add(light);
+      }
+      glow ??= own(glowTexture());
+      const sprite = new THREE.Sprite(own(new THREE.SpriteMaterial({
+        map: glow, color: new THREE.Color(color).multiplyScalar(prop.light.glow ?? 1.1), blending: THREE.AdditiveBlending, depthWrite: false,
+      })));
+      sprite.scale.setScalar(prop.light.glowSize ?? 1.4);
+      sprite.position.copy(lamp);
+      group.add(sprite);
+    }
+  });
+  return lights;
+}
+
+// Small glowing dots drifting along the hedges, with a slow blink.
+function addFireflies(maze, config, { group, own, rng }) {
+  const want = Math.max(0, Math.round(config.decor?.fireflies ?? 0));
+  if (!want) return null;
+  const { cell, wallHeight } = config.size;
+  const edges = propSpots(maze, 'wall', () => false);
+  if (!edges.length) return null;
+  const positions = [];
+  const phases = [];
+  for (let i = 0; i < want; i++) {
+    const e = edges[Math.floor(rng() * edges.length)];
+    const along = (rng() - 0.5) * 0.8;
+    positions.push((e.x + 0.5 + e.dx * (0.28 + rng() * 0.12) + e.dz * along) * cell, 0.4 + rng() * wallHeight * 0.7,
+      (e.z + 0.5 + e.dz * (0.28 + rng() * 0.12) + e.dx * along) * cell);
+    phases.push(rng() * 100, 0.6 + rng() * 0.8);
+  }
+  const geometry = own(new THREE.BufferGeometry());
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('phase', new THREE.Float32BufferAttribute(phases, 2));
+  const material = own(new THREE.ShaderMaterial({
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
+      time: { value: 0 }, ratio: { value: 1 }, color: { value: new THREE.Color(config.decor?.fireflyColor ?? '#c8ff5a') },
+    }]),
+    vertexShader: `
+      attribute vec2 phase; uniform float time, ratio; varying float vLight;
+      #include <fog_pars_vertex>
+      void main() {
+        float t = time * phase.y + phase.x;
+        vec3 p = position + vec3(sin(t * 0.7) * 0.6, sin(t * 1.1) * 0.25, cos(t * 0.5) * 0.6);
+        vLight = 0.08 + 0.92 * pow(max(0.0, sin(t * 1.7)), 4.0);
+        vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
+        gl_PointSize = ratio * 90.0 / max(1.0, -mvPosition.z);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `
+      uniform vec3 color; varying float vLight;
+      #include <fog_pars_fragment>
+      void main() {
+        float r = length(gl_PointCoord - 0.5) * 2.0;
+        float core = smoothstep(0.45, 0.0, r) * 3.0 + smoothstep(1.0, 0.2, r) * 0.35;
+        gl_FragColor = vec4(color * core * vLight, 1.0);
+        #include <fog_fragment>
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: true,
+  }));
+  const points = new THREE.Points(geometry, material);
+  points.frustumCulled = false;
+  group.add(points);
+  return { points, material, total: want };
+}
+
+// Cartoon props in the corners of floor cells, next to a wall, plus Blender props and fireflies.
+// They are only for looks and block nothing.
+export async function createDecor(maze, config, { load = null, graphics = null } = {}) {
   const { cell } = config.size;
   const want = { pumpkins: 0, graves: 0, seed: 1, ...config.decor };
   const group = new THREE.Group();
   const owned = [];
   const own = (thing) => { owned.push(thing); return thing; };
   const total = Math.max(0, Math.round(want.pumpkins)) + Math.max(0, Math.round(want.graves));
-  const dispose = () => {
-    group.removeFromParent();
-    for (const thing of owned) thing.dispose();
-    owned.length = 0;
+  const used = new Set();
+  let flies = null;
+  const result = {
+    group,
+    lights: [],
+    setGraphics(preset) {
+      flies?.points.geometry.setDrawRange(0, Math.round(flies.total * preset.fireflies));
+    },
+    update(dt, pixelRatio) {
+      if (!flies) return;
+      flies.material.uniforms.time.value += dt;
+      flies.material.uniforms.ratio.value = pixelRatio;
+    },
+    dispose() {
+      group.removeFromParent();
+      for (const thing of owned) thing.dispose();
+      owned.length = 0;
+    },
   };
-  if (!total) return { group, dispose };
+  const rng = seeded(want.seed * 131 + 7);
+  const finish = async () => {
+    result.lights = await addProps(maze, config, { group, own, rng, used, load, graphics });
+    flies = addFireflies(maze, config, { group, own, rng });
+    if (graphics) result.setGraphics(graphics);
+    return result;
+  };
+  if (!total) return finish();
 
   const taken = new Set([maze.start, maze.exit, ...maze.keys, ...maze.doors, ...maze.movers, ...maze.hides].map((c) => `${c.x},${c.z}`));
   const spots = [];
@@ -74,11 +261,7 @@ export function createDecor(maze, config) {
         if (maze.isWall(x + dx, z) && maze.isWall(x, z + dz)) spots.push({ x, z, dx, dz });
       }
     }
-  const rng = seeded(want.seed * 131 + 7);
-  for (let i = spots.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [spots[i], spots[j]] = [spots[j], spots[i]];
-  }
+  shuffle(spots, rng);
 
   const [skin, face] = pumpkinTextures().map(own);
   const pumpkinMat = own(new THREE.MeshStandardMaterial({ map: skin, roughness: 0.6, emissive: '#ffb020', emissiveMap: face, emissiveIntensity: 2.2 }));
@@ -108,6 +291,7 @@ export function createDecor(maze, config) {
     prop.scale.setScalar(size);
     prop.position.set((spot.x + 0.5 + spot.dx * 0.33) * cell, 0, (spot.z + 0.5 + spot.dz * 0.33) * cell);
     group.add(prop);
+    used.add(`${spot.x},${spot.z}`);
   });
-  return { group, dispose };
+  return finish();
 }
