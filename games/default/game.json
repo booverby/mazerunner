@@ -23,7 +23,7 @@
 
   "walls": { "style": "blocks", "color": "#7a8ca3", "roughness": 1, "metalness": 0, "opacity": 1, "roundness": 0, "bumpiness": 0 },
 
-  "models": { "exit": "models/guide_light.glb", "key": null, "door": null, "monster": null, "hide": null },
+  "models": { "exit": "models/guide_light.glb", "key": null, "door": null, "monster": "models/speedster.glb", "hide": null },
 
   "monsters": {
     "patrolSpeed": 2.4,
@@ -49,8 +49,47 @@
 
   "music": { "calm": "sounds/placeholder_calm.wav", "tense": "sounds/placeholder_tense.wav", "danger": "sounds/placeholder_danger.wav" },
 
-  "sounds": { "step": null, "sprint": null, "win": null, "lose": null, "key": null, "door": null, "wallMove": null,
-    "monsterSpot": null, "monsterSwing": null, "hit": null, "hide": null },
+  "sounds": { "step": null, "breath": null, "hit": null, "heartbeat": null, "monsterStep": null, "monsterNoise": null,
+    "monsterSpot": null, "monsterSwing": null, "tick": null, "key": null, "door": null, "wallMove": null, "hide": null,
+    "win": null, "lose": null },
+
+  "themes": [
+    { "id": "classic", "name": "Classic" },
+    {
+      "id": "horror",
+      "name": "Horror",
+      "dark": true,
+      "silly": true,
+      "look": { "skyLight": "#8fa0ff", "groundLight": "#2a1840", "lightIntensity": 1.1, "sunIntensity": 0.5, "sunColor": "#b9c4ff", "reflections": 0 },
+      "pedestal": { "style": "cauldron", "color": "#26262c", "brew": "#6dff3a" },
+      "levels": {
+        "garden": {
+          "name": "Haunted garden",
+          "look": { "floor": "#1f2a1c", "sky": "#141026", "fogDistance": 30 },
+          "walls": { "color": "#46552c", "colorVariation": 0.55, "crumble": 0.3, "heightVariation": 0.3, "seed": 13 },
+          "monsters": { "color": "#e9f3e4" },
+          "hides": { "color": "#3a4a2a" },
+          "decor": { "pumpkins": 10, "graves": 3, "seed": 3 }
+        },
+        "dungeon": {
+          "name": "Creepy crypt",
+          "look": { "floor": "#1c1a22", "sky": "#07060c", "fogDistance": 22 },
+          "walls": { "color": "#6f6880", "gloss": 1, "glossRoughness": 0.05, "crumble": 0.4, "seed": 17 },
+          "monsters": { "color": "#ff8a1f" },
+          "hides": { "color": "#4a3a5e" },
+          "decor": { "pumpkins": 6, "graves": 12, "seed": 7 }
+        },
+        "ice": {
+          "name": "Ghost cave",
+          "look": { "floor": "#5d6f8a", "sky": "#0d1424", "fogDistance": 34, "floorRoughness": 0.2 },
+          "walls": { "color": "#9fb6d9", "seed": 19 },
+          "monsters": { "color": "#b7ff6a" },
+          "hides": { "color": "#2f4a6a" },
+          "decor": { "pumpkins": 8, "graves": 8, "seed": 11 }
+        }
+      }
+    }
+  ],
 
   "skins": [
     { "id": "classic", "name": "Classic", "lantern": { "color": "#ffc861", "style": "classic" }, "guideLight": "#3aa0ff" },
@@ -66,7 +105,9 @@
       "maze": "levels/garden.txt",
       "rules": { "timeLimit": 90 },
       "look": { "floor": "#3d4a2f", "sky": "#2b3a5c", "fogDistance": 40 },
-      "walls": { "style": "smooth", "color": "#3f7a35", "roughness": 0.95, "roundness": 0.9, "bumpiness": 0.35, "colorVariation": 0.35, "seed": 3 },
+      "walls": { "style": "smooth", "color": "#3f7a35", "roughness": 0.95, "roundness": 0.9, "bumpiness": 0.35, "colorVariation": 0.35, "seed": 3,
+        "heightVariation": 0.18, "crumble": 0.12, "pattern": "leaves", "patternScale": 0.6, "patternStrength": 0.7 },
+      "pedestal": { "style": "stump", "color": "#6b4a2b" },
       "monsters": { "patrolSpeed": 1.8, "chaseSpeed": 4.8, "sightRange": 3, "patrolRadius": 4, "color": "#9a6fd6" },
       "hides": { "color": "#5a9a3a" }
     },
@@ -75,8 +116,10 @@
       "name": "Stone dungeon",
       "maze": "levels/dungeon.txt",
       "rules": { "timeLimit": 360 },
-      "look": { "floor": "#2a2826", "sky": "#07080c", "fogDistance": 22 },
-      "walls": { "style": "smooth", "color": "#8a8580", "roughness": 0.95, "metalness": 0, "roundness": 0.2, "bumpiness": 0.1, "colorVariation": 0.3, "seed": 7 },
+      "look": { "floor": "#2a2826", "sky": "#07080c", "fogDistance": 22, "reflections": 0.5, "floorRoughness": 0.7 },
+      "walls": { "style": "smooth", "color": "#8a8580", "roughness": 0.95, "metalness": 0, "roundness": 0.2, "bumpiness": 0.1, "colorVariation": 0.3, "seed": 7,
+        "heightVariation": 0.3, "crumble": 0.25, "pattern": "stone", "patternScale": 0.5, "patternStrength": 0.75, "gloss": 0.8, "glossRoughness": 0.1 },
+      "pedestal": { "style": "stone", "color": "#8a8580" },
       "monsters": { "color": "#6f8f3a", "seed": 7 },
       "hides": { "color": "#7a4a5e" }
     },
@@ -85,8 +128,10 @@
       "name": "Ice cave",
       "maze": "levels/ice.txt",
       "rules": { "timeLimit": 600 },
-      "look": { "floor": "#b8cfdd", "sky": "#d8ebf7", "fogDistance": 45 },
-      "walls": { "style": "smooth", "color": "#d6ecfb", "roughness": 0.12, "metalness": 0.05, "opacity": 1, "roundness": 0.6, "bumpiness": 0, "colorVariation": 0.12, "seed": 11 },
+      "look": { "floor": "#b8cfdd", "sky": "#d8ebf7", "fogDistance": 45, "reflections": 0.4, "floorRoughness": 0.25 },
+      "walls": { "style": "smooth", "color": "#d6ecfb", "roughness": 0.12, "metalness": 0.05, "opacity": 1, "roundness": 0.6, "bumpiness": 0, "colorVariation": 0.12, "seed": 11,
+        "heightVariation": 0.35, "crumble": 0.3, "pattern": "ice", "patternScale": 0.4, "patternStrength": 0.5, "gloss": 1, "glossRoughness": 0.03 },
+      "pedestal": { "style": "crystal", "color": "#bfe6ff" },
       "monsters": { "color": "#4a6fb5", "seed": 11 },
       "hides": { "color": "#2f7a8a" }
     }
@@ -95,7 +140,7 @@
   "text": {
     "controls": "W A S D to move, mouse to look\nShift to sprint, M for the map\nEsc to pause",
     "howToPlay": "How to play",
-    "howToPlayText": "Move: W A S D or arrow keys\nLook: mouse (arrow keys also turn)\nSprint: hold Shift while the stamina bar lasts\nMap: M or Tab shows the maze for a few seconds\nPause: Esc or P\n\nPick up keys to open doors of the same colour\nMonsters only notice you when you move\nHide in bushes to shake them off\nReach the guide light before the time runs out",
+    "howToPlayText": "Move: W A S D or arrow keys\nLook: mouse (arrow keys also turn)\nSprint: hold Shift while the stamina bar lasts\nMap: M or Tab shows the maze for a few seconds\nPause: Esc or P\n\nPick up keys to open doors of the same colour\nMonsters only notice you when you move\nHide in bushes to shake them off\nReach the guide light before the time runs out\nYou can see over low walls, and so can the monsters",
     "play": "Play",
     "settings": "Settings",
     "back": "Back",
@@ -135,6 +180,8 @@
     "skins": "Skins",
     "selected": "Selected",
     "musicVolume": "Music volume",
-    "soundVolume": "Sound effects volume"
+    "soundVolume": "Sound effects volume",
+    "chooseTheme": "Choose a theme",
+    "admin": "Admin"
   }
 }

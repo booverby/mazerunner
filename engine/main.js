@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { parseMaze } from './maze.js';
 import { Player } from './player.js';
 import { buildWorld, loadModel } from './world.js';
-import { Sounds } from './sound.js';
+import { createAudio } from './audio.js';
+import { createAdmin, createShared } from './admin.js';
 import { createMusic } from './music.js';
 import { createMapPeek, drawMap, musicIntensity } from './abilities.js';
 import { createLantern, readSkins } from './skins.js';
@@ -13,7 +14,7 @@ import { createProgress } from './progress.js';
 const TEXT_DEFAULTS = {
   controls: 'W A S D to move, mouse to look\nShift to sprint, M for the map\nEsc to pause',
   howToPlay: 'How to play',
-  howToPlayText: 'Move: W A S D or arrow keys\nLook: mouse (arrow keys also turn)\nSprint: hold Shift while the stamina bar lasts\nMap: M or Tab shows the maze for a few seconds\nPause: Esc or P\n\nPick up keys to open doors of the same colour\nMonsters only notice you when you move\nHide in bushes to shake them off\nReach the guide light before the time runs out',
+  howToPlayText: 'Move: W A S D or arrow keys\nLook: mouse (arrow keys also turn)\nSprint: hold Shift while the stamina bar lasts\nMap: M or Tab shows the maze for a few seconds\nPause: Esc or P\n\nPick up keys to open doors of the same colour\nMonsters only notice you when you move\nHide in bushes to shake them off\nReach the guide light before the time runs out\nYou can see over low walls, and so can the monsters',
   play: 'Play',
   settings: 'Settings',
   back: 'Back',
@@ -54,18 +55,24 @@ const TEXT_DEFAULTS = {
   selected: 'Selected',
   musicVolume: 'Music volume',
   soundVolume: 'Sound effects volume',
+  chooseTheme: 'Choose a theme',
+  admin: 'Admin',
 };
 const FLASH_TIME = 0.5;
 const TICK = 0.05;
 
 // Sections a level may override; each is merged one level deep over the top-level section.
-const LEVEL_SECTIONS = ['size', 'look', 'walls', 'rules', 'models', 'sounds', 'keys', 'monsters', 'hides', 'abilities', 'music'];
+const LEVEL_SECTIONS = ['size', 'look', 'walls', 'rules', 'models', 'sounds', 'keys', 'monsters', 'hides', 'abilities', 'music', 'pedestal', 'decor'];
+const STEP_LENGTH = 2.1;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
-const levelConfig = (config, level) => {
+// A theme lays its own choices over each level: first for all levels, then for that one level.
+const levelConfig = (config, level, theme = {}) => {
   const merged = { ...config };
-  for (const name of LEVEL_SECTIONS) merged[name] = { ...config[name], ...level[name] };
-  merged.rules.movingWalls = { ...config.rules?.movingWalls, ...level.rules?.movingWalls };
-  for (const name of ['mapPeek', 'sprint']) merged.abilities[name] = { ...config.abilities?.[name], ...level.abilities?.[name] };
+  const layers = [level, theme, theme.levels?.[level.id] ?? {}];
+  for (const name of LEVEL_SECTIONS) merged[name] = Object.assign({}, config[name], ...layers.map((layer) => layer[name]));
+  merged.rules.movingWalls = Object.assign({}, config.rules?.movingWalls, ...layers.map((layer) => layer.rules?.movingWalls));
+  for (const name of ['mapPeek', 'sprint']) merged.abilities[name] = Object.assign({}, config.abilities?.[name], ...layers.map((layer) => layer.abilities?.[name]));
   return merged;
 };
 
@@ -78,6 +85,10 @@ const musicFiles = (cfg) => {
 
 const hud = document.getElementById('hud');
 const hudStatus = document.getElementById('hud-status');
+const timer = document.getElementById('timer');
+const timerValue = document.getElementById('timer-value');
+const timerWord = document.getElementById('timer-word');
+const urgentFx = document.getElementById('urgent-fx');
 const hudKeys = document.getElementById('hud-keys');
 const hudDanger = document.getElementById('hud-danger');
 const hudHearts = document.getElementById('hud-hearts');
@@ -93,7 +104,11 @@ const hudStaminaFill = document.getElementById('hud-stamina-fill');
 const hudMap = document.getElementById('hud-map');
 const mapCanvas = document.getElementById('map');
 const HINT_TIME = 2;
-const menu = createMenu(document.getElementById('overlay'));
+const overlay = document.getElementById('overlay');
+const menu = createMenu(overlay);
+const clock = (seconds) => (seconds >= 60
+  ? `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
+  : seconds.toFixed(1));
 
 async function start() {
   const gameName = new URLSearchParams(location.search).get('game') || 'default';
@@ -103,6 +118,10 @@ async function start() {
   const hasLevelList = Array.isArray(config.levels) && config.levels.length > 0;
   const levels = (hasLevelList ? config.levels : [{ id: 'main', name: config.title, maze: config.maze }])
     .map((level, i) => ({ ...level, id: String(level.id ?? i + 1), name: level.name ?? String(level.id ?? i + 1) }));
+  const themes = (Array.isArray(config.themes) && config.themes.length ? config.themes : [{ id: 'classic', name: 'Classic' }])
+    .map((theme, i) => ({ ...theme, id: String(theme.id ?? i + 1), name: theme.name ?? String(theme.id ?? i + 1) }));
+  const shared = createShared(gameName);
+  await shared.load();
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -111,7 +130,7 @@ async function start() {
   const camera = new THREE.PerspectiveCamera(SETTING_RANGES.fov.fallback, 1, 0.1, 500);
   const lantern = createLantern();
   // The camera joins the scene so the lantern's light, attached to it, lights the walls.
-  camera.add(lantern.light);
+  camera.add(...lantern.lights);
   scene.add(camera);
   renderer.autoClear = false;
   const resize = () => {
@@ -124,7 +143,7 @@ async function start() {
   resize();
 
   const player = new Player(camera, config.player);
-  let sounds = new Sounds({}, gameUrl);
+  const sounds = createAudio();
   let music = null;
   let musicKey = null;
   let mapPeek = createMapPeek();
@@ -135,7 +154,10 @@ async function start() {
   const progress = createProgress(gameName, levels.length);
   let world = null;
   let current = -1;
+  let builtAs = null;
   let rules = {};
+  let strideHeard = 0;
+  let tickHeard = Infinity;
   const canvas = renderer.domElement;
   const settings = createSettings(gameName, config.player, ({ fov, mouseSensitivity, musicVolume, soundVolume }) => {
     camera.fov = fov;
@@ -145,6 +167,15 @@ async function start() {
     sounds.setVolume(soundVolume / 100);
   });
   skin = skins.find((s) => s.id === settings.skin) ?? skins[0];
+  // The Admin can lock one theme for everyone; otherwise each player's own choice counts.
+  const themeLocked = () => themes.some((t) => t.id === shared.state.settings.themeLock);
+  const theme = () => themes.find((t) => t.id === (themeLocked() ? shared.state.settings.themeLock : settings.theme)) ?? themes[0];
+  const isDark = (t) => shared.state.settings.darkness?.[t.id] ?? Boolean(t.dark);
+  const levelName = (level) => theme().levels?.[level.id]?.name ?? level.name;
+  const uploaded = (kind, slot) => {
+    const file = shared.state.uploads[`${kind}/${theme().id}/${slot}`];
+    return file ? shared.url(file) : null;
+  };
 
   // state: menu -> loading -> playing <-> paused -> won | lost
   const game = {
@@ -167,6 +198,11 @@ async function start() {
     mapVisible: { enumerable: true, get: () => mapPeek.visible },
     mapReady: { enumerable: true, get: () => mapPeek.ready },
     skin: { enumerable: true, get: () => skin.id },
+    theme: { enumerable: true, get: () => theme().id },
+    themes: { enumerable: true, get: () => themes.map(({ id, name }) => ({ id, name })) },
+    dark: { enumerable: true, get: () => lantern.flashlight },
+    soundOn: { enumerable: true, get: () => sounds.running },
+    urgent: { enumerable: true, get: () => rules.timeLimit > 0 && rules.timeLimit - game.time <= rules.timeLimit * 0.2 },
   });
   window.game = game;
 
@@ -180,10 +216,7 @@ async function start() {
   const setState = (state) => {
     game.state = state;
     player.keys.clear();
-    if (state !== 'playing') {
-      sounds.setLoop('step', false);
-      sounds.setLoop('sprint', false);
-    }
+    sounds.setActive(state === 'playing');
   };
   const screen = (options) => {
     escapeBack = null;
@@ -230,11 +263,15 @@ async function start() {
     caught = false;
     mapPeek.reset();
     Object.assign(game, { time: 0, hidden: false, threat: 0, intensity: 0 });
+    strideHeard = player.stride;
+    tickHeard = Infinity;
+    sounds.reset();
     music?.setIntensity(0);
   };
   const startPlaying = () => {
     setState('playing');
     menu.hide();
+    sounds.wake();
     music?.start();
     lockMouse();
   };
@@ -266,8 +303,38 @@ async function start() {
       { label: text.howToPlay, onClick: showHowToPlay },
       { label: text.skins, onClick: () => showSkins(0) },
       { label: text.settings, onClick: () => openSettings(showMainMenu) },
+      { label: text.admin, onClick: () => { escapeBack = admin.close; admin.open(); } },
     ],
   });
+  // Rebuilds the level behind the menu when the theme or an Admin choice changed how it should look.
+  const refreshBackdrop = async () => {
+    await shared.load();
+    if (game.state === 'menu' && current >= 0) await queueLevel(current).catch((error) => console.error(error));
+  };
+  const admin = createAdmin({
+    root: overlay, shared, themes, levels, audio: sounds,
+    onChange: () => { if (game.state === 'menu') queueLevel(Math.max(0, current)).catch((error) => console.error(error)); },
+    onClose: () => showMainMenu(),
+  });
+  const showThemes = () => {
+    screen({
+      title: text.chooseTheme,
+      buttons: [
+        ...themes.map((t) => ({
+          label: t.name,
+          detail: isDark(t) ? 'Dark, with a flashlight' : '',
+          onClick: async () => {
+            settings.setTheme(t.id);
+            showLevelSelect();
+            await queueLevel(Math.max(0, current)).catch((error) => console.error(error));
+          },
+        })),
+        { label: text.back, onClick: showMainMenu },
+      ],
+      focus: Math.max(0, themes.indexOf(theme())),
+    });
+    escapeBack = showMainMenu;
+  };
   const showHowToPlay = () => {
     screen({ title: text.howToPlay, text: text.howToPlayText, buttons: [{ label: text.back, onClick: showMainMenu }] });
     escapeBack = showMainMenu;
@@ -298,6 +365,7 @@ async function start() {
       { label: text.quit, onClick: () => game.quit() },
     ],
   });
+  const canChooseTheme = () => themes.length > 1 && !themeLocked();
   const showLevelSelect = () => {
     screen({
       title: text.chooseLevel,
@@ -306,17 +374,17 @@ async function start() {
           const unlocked = progress.isUnlocked(i);
           const best = progress.best(level.id);
           return {
-            label: level.name,
+            label: levelName(level),
             detail: !unlocked ? text.locked : best !== null ? fillTime(text.bestTime, best) : '',
             disabled: !unlocked,
             onClick: () => game.loadLevel(i),
           };
         }),
-        { label: text.back, onClick: showMainMenu },
+        { label: text.back, onClick: canChooseTheme() ? showThemes : showMainMenu },
       ],
       focus: progress.unlocked,
     });
-    escapeBack = showMainMenu;
+    escapeBack = canChooseTheme() ? showThemes : showMainMenu;
   };
   const showResult = () => {
     const won = game.state === 'won';
@@ -358,27 +426,39 @@ async function start() {
   }
 
   async function prepareLevel(index) {
-    if (index === current && world) return;
     const level = levels[index];
-    const levelCfg = levelConfig(config, level);
+    const active = theme();
+    const dark = isDark(active);
+    const levelCfg = levelConfig(config, level, active);
+    const monsterUrl = uploaded('monster', level.id);
+    const soundFiles = Object.fromEntries(Object.entries(levelCfg.sounds)
+      .map(([slot, file]) => [slot, uploaded('sound', slot) ?? (file ? gameUrl + file : null)]));
+    const builtNow = JSON.stringify([index, active.id, dark, monsterUrl, soundFiles]);
+    const sameWorld = builtNow === builtAs && world;
+    const files = Object.fromEntries(Object.entries(musicFiles(levelCfg))
+      .map(([layer, file]) => [layer, uploaded('music', layer) ?? (file ? gameUrl + file : null)]));
+    if (JSON.stringify(files) !== musicKey) {
+      const wasPlaying = game.state === 'playing' || game.state === 'paused';
+      music?.dispose();
+      musicKey = JSON.stringify(files);
+      music = createMusic(files, { volume: settings.musicVolume / 100 });
+      if (wasPlaying) music.start();
+    }
+    if (sameWorld) return;
     const response = await fetch(gameUrl + level.maze);
     if (!response.ok) throw new Error(`Could not load the maze file "${level.maze}".`);
     const maze = parseMaze(await response.text());
-    const next = await buildWorld(scene, maze, levelCfg, gameUrl, { guideColor: skin.guideLight ?? levelCfg.look.exit });
+    const next = await buildWorld(scene, maze, levelCfg, gameUrl, {
+      guideColor: skin.guideLight ?? levelCfg.look.exit, dark, renderer, monsterUrl,
+    });
     world?.dispose();
-    sounds.setLoop('step', false);
-    sounds.setLoop('sprint', false);
     world = next;
     current = index;
+    builtAs = builtNow;
     rules = levelCfg.rules;
-    sounds = new Sounds(levelCfg.sounds, gameUrl, settings.soundVolume / 100);
-    const files = musicFiles(levelCfg);
-    if (JSON.stringify(files) !== musicKey) {
-      music?.dispose();
-      musicKey = JSON.stringify(files);
-      const urls = Object.fromEntries(Object.entries(files).map(([layer, file]) => [layer, file ? gameUrl + file : null]));
-      music = createMusic(urls, { volume: settings.musicVolume / 100 });
-    }
+    lantern.setFlashlight(dark);
+    sounds.load(soundFiles, { silly: Boolean(active.silly) });
+    sounds.setVolume(settings.soundVolume / 100);
     mapPeek = createMapPeek(levelCfg.abilities.mapPeek);
     next.entities.onEvent = onEntityEvent;
     player.setLevel(maze, levelCfg, (x, z) => maze.isWall(x, z) || next.entities.blocks(x, z));
@@ -397,6 +477,8 @@ async function start() {
       screen({ title: text.loading });
     }
     try {
+      // Admin choices and uploads are fetched before every level, so changes reach players at once.
+      await shared.load();
       await queueLevel(index);
     } catch (error) {
       console.error(error);
@@ -409,7 +491,13 @@ async function start() {
     return true;
   };
   game.toggleMap = () => game.state === 'playing' && mapPeek.toggle();
-  game.play = () => (hasLevelList ? showLevelSelect() : game.loadLevel(0));
+  game.play = () => (canChooseTheme() ? showThemes() : hasLevelList ? showLevelSelect() : game.loadLevel(0));
+  game.setTheme = async (id) => {
+    if (!themes.some((t) => t.id === String(id))) return false;
+    settings.setTheme(String(id));
+    if (current >= 0) await queueLevel(current);
+    return true;
+  };
   game.pause = () => {
     if (game.state !== 'playing') return;
     setState('paused');
@@ -433,6 +521,7 @@ async function start() {
     unlockMouse();
     resetLevel();
     showMainMenu();
+    refreshBackdrop();
   };
   // The monsters already went home and took the life; keys and doors stay as they are.
   const loseLife = () => {
@@ -499,20 +588,35 @@ async function start() {
     if (hidden && !game.hidden) sounds.play('hide');
     game.hidden = hidden;
     const target = { x: player.x, z: player.z, moving: player.moved, hidden };
+    sounds.setListener(player.x, player.settings.eyeHeight, player.z, player.yaw);
     for (const event of world.monsters.update(dt, target)) {
-      if (event.type === 'spot') sounds.play('monsterSpot');
-      else if (event.type === 'swing') sounds.play('monsterSwing');
+      const at = world.monsters.list[event.monster];
+      if (event.type === 'spot') sounds.play('monsterSpot', { at });
+      else if (event.type === 'swing') sounds.play('monsterSwing', { at });
+      else if (event.type === 'step') sounds.play('monsterStep', { at: event, volume: event.state === 'chase' ? 1.3 : 0.9, rate: 0.9 + Math.random() * 0.2 });
       else if (event.type === 'hit') { loseLife(); break; }
     }
     game.threat = world.monsters.threat;
+    const hunters = world.monsters.list.filter((m) => m.state === 'chase' || m.state === 'windup');
+    sounds.update(dt, { breath: 1 - player.stamina.fraction, danger: world.monsters.danger, hunters });
+    if (player.stride - strideHeard >= (player.sprinting ? STEP_LENGTH * 1.25 : STEP_LENGTH)) {
+      strideHeard = player.stride;
+      sounds.play('step', { volume: player.sprinting ? 0.8 : 0.55, rate: 0.9 + Math.random() * 0.2 });
+    }
+    // In the last fifth of the time every second ticks; in the last ten seconds every half second.
+    if (game.urgent) {
+      const left = Math.max(0, rules.timeLimit - game.time);
+      const beat = Math.ceil(left * (left <= 10 ? 2 : 1));
+      if (beat < tickHeard) {
+        tickHeard = beat;
+        sounds.play('tick', { volume: left <= 10 ? 1 : 0.7, rate: left <= 10 ? 1.25 : 1 });
+      }
+    }
     mapPeek.update(dt);
     game.intensity = musicIntensity(game.time, rules.timeLimit, game.threat);
     music?.setIntensity(game.intensity);
     if (game.state !== 'playing') return;
     hintLeft = Math.max(0, hintLeft - dt);
-    const sprintLoop = player.sprinting && sounds.has('sprint');
-    sounds.setLoop('sprint', sprintLoop);
-    sounds.setLoop('step', player.moving && !sprintLoop);
     const { exit } = game.maze;
     if (at.x === exit.x && at.z === exit.z) finish('won');
     else if (rules.timeLimit > 0 && game.time >= rules.timeLimit) finish('lost');
@@ -530,11 +634,16 @@ async function start() {
     const hudShown = Boolean(world) && game.state !== 'menu' && game.state !== 'loading';
     const inLevel = hudShown && (game.state === 'playing' || game.state === 'paused');
     hud.classList.toggle('hidden', !hudShown);
+    timer.classList.toggle('hidden', !hudShown);
+    if (!hudShown) urgentFx.classList.remove('on');
     if (hudShown) {
       // The last 20 percent of the time: bigger, pulsing and with a word, so colour is not the only sign.
       const urgent = rules.timeLimit > 0 && shown <= rules.timeLimit * 0.2;
-      hudStatus.textContent = `${levels[current].name}  ·  ${shown.toFixed(1)} s${urgent ? `  ·  ${text.hurry}` : ''}`;
-      hudStatus.classList.toggle('urgent', urgent && inLevel);
+      hudStatus.textContent = levelName(levels[current]);
+      timerValue.textContent = clock(shown);
+      timerWord.textContent = urgent ? text.hurry : '';
+      timer.classList.toggle('urgent', urgent && inLevel);
+      urgentFx.classList.toggle('on', urgent && game.state === 'playing');
       const stamina = player.stamina;
       const showStamina = player.sprintEnabled && (stamina.fraction < 1 || player.sprinting);
       hudStamina.classList.toggle('hidden', !showStamina);
@@ -563,7 +672,9 @@ async function start() {
         hudStealth.textContent = word;
       }
     }
-    vignette.style.opacity = inLevel ? world.monsters.danger.toFixed(3) : '0';
+    // While hunted the red edge throbs like a pulse.
+    const danger = inLevel ? world.monsters.danger : 0;
+    vignette.style.opacity = (danger * (0.82 + 0.18 * Math.sin(game.time * (7 + 9 * danger)))).toFixed(3);
     hideTint.style.opacity = inLevel && game.hidden ? '1' : '0';
     flash.style.opacity = (flashLeft / FLASH_TIME).toFixed(3);
     hint.classList.toggle('hidden', !(hintLeft > 0 && game.state === 'playing'));
@@ -595,6 +706,12 @@ async function start() {
   const tick = (dt) => {
     if (world) world.exit.rotation.y += dt;
     if (game.state === 'playing') simulate(dt);
+    // A hunt shakes the view a little.
+    const fear = game.state === 'playing' && !reducedMotion.matches ? world.monsters.danger : 0;
+    if (fear > 0) {
+      camera.rotation.z = Math.sin(game.time * 31) * 0.012 * fear;
+      camera.position.y += Math.sin(game.time * 43) * 0.025 * fear;
+    }
     lantern.update(dt, player, game.state === 'playing');
     drawHud(dt);
   };
@@ -604,9 +721,9 @@ async function start() {
     return game.state;
   };
 
-  const clock = new THREE.Clock();
+  const frames = new THREE.Clock();
   renderer.setAnimationLoop(() => {
-    tick(Math.min(clock.getDelta(), TICK));
+    tick(Math.min(frames.getDelta(), TICK));
     renderer.clear();
     renderer.render(scene, camera);
     if (world) lantern.render(renderer);

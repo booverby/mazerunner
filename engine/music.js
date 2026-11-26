@@ -112,7 +112,9 @@ export function createMusic(urls = {}, options = {}) {
       const loudest = [...gains].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
       gains = new Map([[loudest, 1]]);
     }
-    const rate = opt.urgency ? Math.round((1 + 0.06 * clamp((level - 0.8) / 0.2)) * 200) / 200 : 1;
+    // Tension makes the music faster and louder.
+    const rate = opt.urgency ? Math.round((1 + 0.14 * clamp((level - 0.55) / 0.45)) * 200) / 200 : 1;
+    const push = opt.urgency ? 0.72 + 0.28 * clamp(level) : 1;
 
     for (const layer of layers) {
       if (layer.failed) continue;
@@ -122,7 +124,7 @@ export function createMusic(urls = {}, options = {}) {
       if (running && awake) wake(layer);
       else sleep(layer);
       if (!lockedVolume) {
-        const vol = clamp(g * master * fade);
+        const vol = clamp(g * master * fade * push);
         if (Math.abs(layer.el.volume - vol) > 1e-4) layer.el.volume = vol;
       }
       if (layer.rate !== rate) {

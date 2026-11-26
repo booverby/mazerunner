@@ -30,11 +30,13 @@ export function createSettings(gameName, playerConfig = {}, onChange = () => {})
   const settings = { defaults };
   for (const name of Object.keys(SETTING_RANGES)) settings[name] = clamp(name, saved[name], defaults[name]);
   settings.skin = typeof saved.skin === 'string' ? saved.skin : null;
+  settings.theme = typeof saved.theme === 'string' ? saved.theme : null;
 
   const save = () => {
     const values = {};
     for (const name of Object.keys(SETTING_RANGES)) values[name] = settings[name];
     values.skin = settings.skin;
+    values.theme = settings.theme;
     try { localStorage.setItem(key, JSON.stringify(values)); } catch {}
   };
 
@@ -47,6 +49,10 @@ export function createSettings(gameName, playerConfig = {}, onChange = () => {})
   // The skin is chosen on its own screen, so Reset to defaults leaves it alone.
   settings.setSkin = (id) => {
     settings.skin = String(id);
+    save();
+  };
+  settings.setTheme = (id) => {
+    settings.theme = String(id);
     save();
   };
   settings.reset = () => {

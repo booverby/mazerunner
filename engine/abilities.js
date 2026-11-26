@@ -89,9 +89,12 @@ export function drawMap(g, width, height, view) {
     g.fillText(letter, px(x + 0.5), pz(z + 0.56));
   };
   g.clearRect(0, 0, width, height);
-  g.fillStyle = '#c9d3df';
   for (let z = 0; z < maze.height; z++) {
-    for (let x = 0; x < maze.width; x++) if (maze.isWall(x, z)) g.fillRect(px(x), pz(z), size + 0.5, size + 0.5);
+    for (let x = 0; x < maze.width; x++) {
+      if (!maze.isWall(x, z)) continue;
+      g.fillStyle = maze.isLow?.(x, z) ? '#6f7f95' : '#c9d3df';
+      g.fillRect(px(x), pz(z), size + 0.5, size + 0.5);
+    }
   }
   g.fillStyle = '#7d8794';
   for (const m of movers) if (m.blocking) g.fillRect(px(m.x) + 1, pz(m.z) + 1, size - 2, size - 2);

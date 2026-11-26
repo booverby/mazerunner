@@ -73,7 +73,8 @@ export function createBrain(maze, settings, { cell, lives = 3, solid = () => fal
   const cellOf = (p) => ({ x: Math.floor(p.x / cell), z: Math.floor(p.z / cell) });
   const same = (a, b) => a.x === b.x && a.z === b.z;
   const free = (x, z) => !maze.isWall(x, z) && !solid(x, z);
-  const blind = (x, z) => maze.isWall(x, z) || opaque(x, z);
+  // Low walls block walking but not sight.
+  const blind = (x, z) => (maze.isWall(x, z) && !maze.isLow?.(x, z)) || opaque(x, z);
   const hides = new Set((maze.hides ?? []).map((h) => `${h.x},${h.z}`));
   const isHide = (x, z) => hides.has(`${x},${z}`);
   const range = s.sightRange * cell;
@@ -187,7 +188,7 @@ export function createBrain(maze, settings, { cell, lives = 3, solid = () => fal
     isHide,
     cellOf,
     get list() {
-      return monsters.map((m) => ({ x: m.x, z: m.z, cell: cellOf(m), state: m.state, facing: m.facing }));
+      return monsters.map((m) => ({ x: m.x, z: m.z, cell: cellOf(m), state: m.state, facing: m.facing, speed: m.speed }));
     },
     occupies(cx, cz) {
       return monsters.some((m) => m.x + RADIUS > cx * cell && m.x - RADIUS < (cx + 1) * cell
@@ -346,6 +347,57 @@ function signTexture(sign, color) {
   return texture;
 }
 
+// A model built like the Speedster moves by itself: joints named HipL, KneeL, FootL, ShoulderL, ElbowL (and ...R),
+// meshes named Iris... that take the mood colour, and a mouth with a "Horror" shape that opens during a chase.
+function findRig(root) {
+  const sides = ['L', 'R'].map((s) => Object.fromEntries(['Hip', 'Knee', 'Foot', 'Shoulder', 'Elbow']
+    .map((joint) => [joint.toLowerCase(), root.getObjectByName(joint + s) ?? null])));
+  const mouths = [];
+  const irises = [];
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.morphTargetDictionary?.Horror !== undefined) mouths.push(o);
+    if (/^Iris/.test(o.name)) irises.push(o);
+  });
+  const jointed = sides.some((side) => side.hip || side.shoulder);
+  return jointed || mouths.length || irises.length ? { sides, mouths, irises, stride: 0, run: 0, horror: 0 } : null;
+}
+
+const turn = (joint, angle) => { if (joint) joint.rotation.x = angle; };
+
+function poseRig(rig, body, dt, { phase, moving, hunting }) {
+  const ease = (from, to, rate) => from + (to - from) * Math.min(1, dt * rate);
+  rig.stride = ease(rig.stride, moving ? 1 : 0, 8);
+  rig.run = ease(rig.run, hunting ? 1 : 0, 5);
+  rig.horror = ease(rig.horror, hunting ? 1 : 0, 9);
+  const reach = rig.stride * (0.4 + 0.45 * rig.run);
+  rig.sides.forEach((side, i) => {
+    const swing = Math.sin(phase + i * Math.PI);
+    const hip = -swing * reach;
+    const knee = Math.max(0, Math.cos(phase + i * Math.PI)) * reach * 1.3;
+    turn(side.hip, hip);
+    turn(side.knee, knee);
+    turn(side.foot, -(hip + knee) * 0.7);
+    turn(side.shoulder, swing * reach * 0.8 - rig.run * 0.55);
+    turn(side.elbow, -rig.run * 0.3 - Math.max(0, swing) * reach * 0.4);
+  });
+  body.rotation.x = rig.run * 0.22;
+  for (const mouth of rig.mouths) mouth.morphTargetInfluences[mouth.morphTargetDictionary.Horror] = rig.horror;
+}
+
+function shadowTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const g = canvas.getContext('2d');
+  const fade = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  fade.addColorStop(0, 'rgba(0,0,0,0.55)');
+  fade.addColorStop(0.55, 'rgba(0,0,0,0.3)');
+  fade.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = fade;
+  g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(canvas);
+}
+
 // Monsters and hiding places of one level: the brain above plus what they look like.
 export function createMonsters(maze, config, { solid, opaque, monsterModel = null, hideModel = null }) {
   const { cell } = config.size;
@@ -374,6 +426,8 @@ export function createMonsters(maze, config, { solid, opaque, monsterModel = nul
     '!': own(new THREE.SpriteMaterial({ map: own(signTexture('!', '#e01030')), fog: false })),
     '?': own(new THREE.SpriteMaterial({ map: own(signTexture('?', '#d08000')), fog: false })),
   };
+  const shadowGeo = own(new THREE.PlaneGeometry(2.6, 2.6).rotateX(-Math.PI / 2));
+  const shadowMat = own(new THREE.MeshBasicMaterial({ map: own(shadowTexture()), transparent: true, depthWrite: false }));
   const geo = {
     body: own(new THREE.SphereGeometry(0.85, 24, 18)),
     eye: own(new THREE.SphereGeometry(0.26, 16, 12)),
@@ -417,14 +471,17 @@ export function createMonsters(maze, config, { solid, opaque, monsterModel = nul
 
   const views = brain.monsters.map(() => {
     const parts = monsterModel ? { root: monsterModel.clone(), torso: null, club: null, irises: [] } : builtIn();
+    const rig = monsterModel ? findRig(parts.root) : null;
+    if (rig) parts.irises = rig.irises;
     const holder = new THREE.Group();
     holder.add(parts.root);
+    mesh(shadowGeo, shadowMat, 0, 0.03, 0, holder);
     const sign = new THREE.Sprite(signs['!']);
     sign.position.y = 2.7;
     sign.visible = false;
     holder.add(sign);
     group.add(holder);
-    return { ...parts, holder, sign, walk: 0, shownState: null };
+    return { ...parts, rig, holder, sign, walk: 0, shownState: null };
   });
 
   const hideColor = new THREE.Color(config.hides?.color ?? HIDE_DEFAULTS.color);
@@ -451,19 +508,23 @@ export function createMonsters(maze, config, { solid, opaque, monsterModel = nul
     group.add(prop);
   }
 
+  let steps = [];
   const draw = (dt) => {
     brain.monsters.forEach((m, i) => {
       const v = views[i];
       v.holder.position.set(m.x, 0, m.z);
       v.holder.rotation.y = m.facing;
       const moving = m.speed > 0.1;
+      const stepBefore = Math.floor(v.walk / Math.PI);
       v.walk += dt * m.speed * 2.4;
+      if (moving && Math.floor(v.walk / Math.PI) !== stepBefore) steps.push({ type: 'step', monster: i, x: m.x, z: m.z, state: m.state });
       v.root.position.y = moving ? Math.abs(Math.sin(v.walk)) * 0.14 : 0;
       if (v.torso) {
         const squash = moving ? Math.sin(v.walk * 2) * 0.06 : Math.sin(v.walk) * 0.02;
         v.torso.scale.set(1 - squash / 2, 1 + squash, 1 - squash / 2);
         v.walk += moving ? 0 : dt * 1.5;
       }
+      if (v.rig) poseRig(v.rig, v.root, dt, { phase: v.walk, moving, hunting: m.state === 'chase' || m.state === 'windup' });
       if (v.club) {
         const windup = m.state === 'windup' ? clamp01(1 - m.timer / brain.settings.windup) : 0;
         let swing = 0.4 - windup * 2.5;
@@ -499,8 +560,9 @@ export function createMonsters(maze, config, { solid, opaque, monsterModel = nul
     get maxLives() { return brain.maxLives; },
     update(dt, target) {
       const events = brain.update(dt, target);
+      steps = [];
       draw(dt);
-      return events;
+      return events.concat(steps);
     },
     reset() {
       brain.reset();

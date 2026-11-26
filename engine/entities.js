@@ -75,14 +75,75 @@ export function createEntities(maze, config, { keyModel = null, doorModel = null
     return key;
   };
 
+  // The stand under a key: a themed base, a ring and a beam in the key's colour, and sparkles around it.
+  const stand = { style: 'stone', color: '#8a8580', ...config.pedestal };
+  const standMat = own(new THREE.MeshStandardMaterial({ color: stand.color, roughness: stand.style === 'crystal' ? 0.15 : 0.85, flatShading: stand.style !== 'cauldron' }));
+  const standGeo = {
+    stone: [[own(new THREE.CylinderGeometry(0.62, 0.72, 0.16, 8)), 0.08], [own(new THREE.CylinderGeometry(0.34, 0.44, 0.38, 8)), 0.35], [own(new THREE.CylinderGeometry(0.52, 0.4, 0.1, 8)), 0.59]],
+    stump: [[own(new THREE.CylinderGeometry(0.5, 0.78, 0.2, 7)), 0.1], [own(new THREE.CylinderGeometry(0.42, 0.5, 0.44, 9)), 0.42]],
+    crystal: [[own(new THREE.CylinderGeometry(0.6, 0.7, 0.12, 6)), 0.06], [own(new THREE.CylinderGeometry(0.2, 0.46, 0.52, 6)), 0.38]],
+    cauldron: [[own(new THREE.SphereGeometry(0.5, 18, 12, 0, Math.PI * 2, Math.PI * 0.28, Math.PI * 0.72)), 0.42], [own(new THREE.TorusGeometry(0.42, 0.06, 8, 20).rotateX(Math.PI / 2)), 0.62]],
+  };
+  const ringGeo = own(new THREE.TorusGeometry(0.5, 0.035, 8, 40).rotateX(Math.PI / 2));
+  const beamGeo = own(new THREE.CylinderGeometry(0.05, 0.3, wallHeight * 1.6, 12, 1, true).translate(0, wallHeight * 0.8, 0));
+  const brewGeo = own(new THREE.CircleGeometry(0.4, 20).rotateX(-Math.PI / 2));
+  const SPARKS = 18;
+  const glowMaterial = (color, opacity) => own(new THREE.MeshBasicMaterial({
+    color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false,
+  }));
+  const buildStand = (color, c) => {
+    const base = new THREE.Group();
+    for (const [geometry, y] of standGeo[stand.style] ?? standGeo.stone) {
+      const part = new THREE.Mesh(geometry, standMat);
+      part.position.y = y;
+      base.add(part);
+    }
+    const top = stand.style === 'cauldron' ? 0.6 : 0.66;
+    const glow = new THREE.Group();
+    const ring = new THREE.Mesh(ringGeo, glowMaterial(color, 0.9));
+    ring.position.y = top + 0.04;
+    const beam = new THREE.Mesh(beamGeo, glowMaterial(color, 0.16));
+    beam.position.y = top;
+    glow.add(ring, beam);
+    if (stand.style === 'cauldron') {
+      const brew = new THREE.Mesh(brewGeo, glowMaterial(stand.brew ?? '#6dff3a', 0.8));
+      brew.position.y = 0.6;
+      glow.add(brew);
+    }
+    const spots = new Float32Array(SPARKS * 3);
+    const sparkGeo = own(new THREE.BufferGeometry());
+    sparkGeo.setAttribute('position', new THREE.BufferAttribute(spots, 3));
+    const sparks = new THREE.Points(sparkGeo, own(new THREE.PointsMaterial({
+      color, size: 0.09, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+    })));
+    sparks.frustumCulled = false;
+    glow.add(sparks);
+    base.add(glow);
+    place(base, c);
+    return { glow, ring, sparks, spots, top };
+  };
+  const moveSparks = (k) => {
+    const { spots, sparks, ring, top } = k.stand;
+    for (let i = 0; i < SPARKS; i++) {
+      const a = k.spin * (0.5 + (i % 5) * 0.12) + i * 2.4;
+      const rise = (k.spin * (0.25 + (i % 4) * 0.07) + i * 0.37) % 1;
+      const r = 0.55 - rise * 0.3;
+      spots[i * 3] = Math.cos(a) * r;
+      spots[i * 3 + 1] = top + rise * 1.5;
+      spots[i * 3 + 2] = Math.sin(a) * r;
+    }
+    sparks.geometry.attributes.position.needsUpdate = true;
+    ring.scale.setScalar(1 + Math.sin(k.spin * 2.5) * 0.08);
+  };
+
   const keys = maze.keys.map((k) => {
     const info = keyInfo(k.id);
     const holder = new THREE.Group();
     holder.add(keyModel ? keyModel.clone() : builtInKey(info.color));
-    const light = new THREE.PointLight(info.color, 4, cell * 1.5);
+    const light = new THREE.PointLight(info.color, 7, cell * 2.2);
     light.position.y = 0.3;
     holder.add(light);
-    return { ...k, taken: false, mesh: place(holder, k), light, spin: Math.random() * Math.PI * 2 };
+    return { ...k, taken: false, mesh: place(holder, k), light, spin: Math.random() * Math.PI * 2, stand: buildStand(info.color, k) };
   });
 
   let doorGeometry = null;
@@ -154,8 +215,10 @@ export function createEntities(maze, config, { keyModel = null, doorModel = null
       for (const k of keys) {
         k.taken = false;
         k.mesh.visible = true;
-        k.light.intensity = 4;
-        k.mesh.position.y = 1.15;
+        k.light.intensity = 7;
+        k.mesh.position.y = 1.3;
+        k.stand.glow.visible = true;
+        moveSparks(k);
       }
       for (const d of doors) Object.assign(d, { height: 1, opening: false });
       for (const m of movers) {
@@ -174,11 +237,13 @@ export function createEntities(maze, config, { keyModel = null, doorModel = null
         if (k.taken) continue;
         k.spin += dt;
         k.mesh.rotation.y = k.spin * 0.8;
-        k.mesh.position.y = 1.15 + Math.sin(k.spin * 2) * 0.08;
+        k.mesh.position.y = 1.3 + Math.sin(k.spin * 2) * 0.08;
+        moveSparks(k);
         if (here.x === k.x && here.z === k.z) {
           k.taken = true;
           k.mesh.visible = false;
           k.light.intensity = 0;
+          k.stand.glow.visible = false;
           if (!held.includes(k.id)) held.push(k.id);
           entities.onEvent('gotKey', keyInfo(k.id));
         }

@@ -4,6 +4,7 @@ import { buildSmoothWalls } from './walls.js';
 import { createEntities } from './entities.js';
 import { createMonsters } from './monsters.js';
 import { guideMaterials } from './skins.js';
+import { createDecor } from './decor.js';
 
 const loader = new GLTFLoader();
 const modelCache = new Map();
@@ -34,6 +35,30 @@ function fitToCell(model, cell, height) {
   return holder;
 }
 
+// A soft sky-to-ground surrounding for glossy walls and floors to mirror.
+function buildSurroundings(renderer, sky, ground) {
+  const maker = new THREE.PMREMGenerator(renderer);
+  const room = new THREE.Scene();
+  const ball = new THREE.SphereGeometry(10, 24, 16);
+  const top = new THREE.Color(sky).lerp(new THREE.Color('#ffffff'), 0.5);
+  const low = new THREE.Color(ground);
+  const colors = [];
+  const at = ball.attributes.position;
+  for (let i = 0; i < at.count; i++) {
+    const t = Math.min(1, Math.max(0, at.getY(i) / 10 * 0.5 + 0.5));
+    const c = low.clone().lerp(top, t * t).multiplyScalar(t > 0.92 ? 2 : 1);
+    colors.push(c.r, c.g, c.b);
+  }
+  ball.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const paint = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide });
+  room.add(new THREE.Mesh(ball, paint));
+  const target = maker.fromScene(room, 0.03);
+  maker.dispose();
+  ball.dispose();
+  paint.dispose();
+  return target;
+}
+
 export function wallStyle(config) {
   const hasModel = Boolean(config.models?.wall);
   const style = config.walls?.style ?? (hasModel ? 'model' : 'blocks');
@@ -48,7 +73,8 @@ function tint(material) {
 
 // Builds a level off-screen, then adds it to the scene. dispose() removes it and frees what it created.
 // guideColor tints the exit's glow; setGuideColor() changes it later.
-export async function buildWorld(scene, maze, config, gameUrl, { guideColor = config.look.exit } = {}) {
+// dark: only what the player's light reaches is visible. monsterUrl: an uploaded monster model, used before the game's own.
+export async function buildWorld(scene, maze, config, gameUrl, { guideColor = config.look.exit, dark = false, renderer = null, monsterUrl = null } = {}) {
   const { cell, wallHeight } = config.size;
   const { look } = config;
   const models = config.models ?? {};
@@ -64,17 +90,26 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
     models.exit ? loadModel(gameUrl + models.exit) : null,
     models.key && maze.keys.length ? loadModel(gameUrl + models.key) : null,
     models.door && maze.doors.length ? loadModel(gameUrl + models.door) : null,
-    models.monster && maze.monsters.length ? loadModel(gameUrl + models.monster) : null,
+    maze.monsters.length && (monsterUrl || models.monster)
+      ? loadModel(monsterUrl ?? gameUrl + models.monster).catch((error) => { console.warn('Could not load the monster model.', error); return null; })
+      : null,
     models.hide && maze.hides.length ? loadModel(gameUrl + models.hide) : null,
   ]);
 
-  const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+  const dim = dark ? (look.darkLight ?? 0.03) : 1;
+  const sun = new THREE.DirectionalLight(look.sunColor ?? '#ffffff', dark ? 0 : (look.sunIntensity ?? 1.5));
   sun.position.set(3, 10, 5);
-  root.add(new THREE.HemisphereLight(0xffffff, 0x444455, 2), sun);
+  root.add(new THREE.HemisphereLight(look.skyLight ?? '#ffffff', look.groundLight ?? '#444455', (look.lightIntensity ?? 2) * dim), sun);
+
+  const shine = !dark && renderer && look.reflections > 0 ? own(buildSurroundings(renderer, look.sky, look.floor)) : null;
+  const mirror = (material) => {
+    if (shine) Object.assign(material, { envMap: shine.texture, envMapIntensity: look.reflections });
+    return material;
+  };
 
   const floor = new THREE.Mesh(
     own(new THREE.PlaneGeometry(maze.width * cell, maze.height * cell)),
-    own(new THREE.MeshStandardMaterial({ color: look.floor })),
+    mirror(own(new THREE.MeshStandardMaterial({ color: look.floor, roughness: look.floorRoughness ?? 1, metalness: look.floorMetalness ?? 0 }))),
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.set((maze.width * cell) / 2, 0, (maze.height * cell) / 2);
@@ -100,7 +135,7 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
     if (maze.walls.length) {
       const mesh = buildSmoothWalls(maze, config.size, { ...walls, color: wallColor });
       own(mesh.geometry);
-      own(mesh.material);
+      mirror(own(mesh.material));
       root.add(mesh);
     }
     if (maze.movers.length) {
@@ -108,7 +143,7 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
       const single = { width: 3, height: 3, isWall: (x, z) => x === 1 && z === 1 };
       const block = buildSmoothWalls(single, config.size, { ...walls, color: movingColor });
       own(block.geometry);
-      own(block.material);
+      mirror(own(block.material));
       block.position.set(-1.5 * cell, 0, -1.5 * cell);
       moverTemplate = new THREE.Group().add(block);
     }
@@ -175,8 +210,11 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
   entities.occupied = monsters.occupies;
   root.add(monsters.group);
 
-  const background = new THREE.Color(look.sky);
-  const fog = new THREE.Fog(look.sky, 1, look.fogDistance);
+  const decor = createDecor(maze, config);
+  root.add(decor.group);
+
+  const background = new THREE.Color(dark ? (look.darkSky ?? '#020203') : look.sky);
+  const fog = new THREE.Fog(background, 1, dark ? (look.darkFogDistance ?? 34) : look.fogDistance);
   scene.add(root);
   scene.background = background;
   scene.fog = fog;
@@ -194,6 +232,7 @@ export async function buildWorld(scene, maze, config, gameUrl, { guideColor = co
       root.traverse((o) => { if (o.isLight) o.dispose(); });
       entities.dispose();
       monsters.dispose();
+      decor.dispose();
       // Model clones share geometry and textures with the cache, so only what this level created is freed.
       for (const thing of owned) thing.dispose();
       owned.length = 0;

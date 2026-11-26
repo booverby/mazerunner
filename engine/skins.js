@@ -31,6 +31,12 @@ export function createLantern() {
   const inner = new THREE.PointLight(0xffffff, 0.6, 1, 2);
   const world = new THREE.PointLight(0xffffff, 9, 11, 1.6);
   world.position.set(0.3, -0.3, -0.5);
+  // The flashlight beam for dark levels; it shines from the hand towards the middle of the view.
+  const beam = new THREE.SpotLight(0xffffff, 0, 46, 0.66, 0.75, 1.1);
+  beam.position.set(0.22, -0.18, 0);
+  beam.target.position.set(0, -0.4, -12);
+  let flashlight = false;
+  let current = null;
 
   const metal = new THREE.MeshStandardMaterial({ color: '#2b2a2e', metalness: 0.6, roughness: 0.45 });
   const glass = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 1, transparent: true, opacity: 0.88 });
@@ -55,6 +61,12 @@ export function createLantern() {
       part(new THREE.CylinderGeometry(0.022, 0.03, 0.025, 16), metal, 0, 0.06, 0, g);
       part(new THREE.TorusGeometry(0.026, 0.005, 6, 16), metal, 0, 0.09, 0, g);
     },
+    flashlight(g) {
+      const tube = part(new THREE.CylinderGeometry(0.03, 0.03, 0.17, 16), metal, 0, 0, 0.05, g);
+      const head = part(new THREE.CylinderGeometry(0.05, 0.032, 0.07, 16), metal, 0, 0, -0.07, g);
+      const lens = part(new THREE.CylinderGeometry(0.044, 0.044, 0.008, 16), glass, 0, 0, -0.108, g);
+      for (const piece of [tube, head, lens]) piece.rotation.x = -Math.PI / 2;
+    },
     crystal(g) {
       part(new THREE.OctahedronGeometry(0.05), glass, 0, 0.01, 0, g).scale.set(0.8, 1.7, 0.8);
       part(new THREE.CylinderGeometry(0.035, 0.045, 0.03, 6), metal, 0, -0.075, 0, g);
@@ -77,7 +89,14 @@ export function createLantern() {
   return {
     scene,
     camera,
-    light: world,
+    lights: [world, beam, beam.target],
+    get flashlight() { return flashlight; },
+    // Dark levels swap the lantern for a flashlight.
+    setFlashlight(on) {
+      if (flashlight === Boolean(on)) return;
+      flashlight = Boolean(on);
+      if (current) this.setSkin(...current);
+    },
     resize(aspect) {
       camera.aspect = aspect;
       camera.updateProjectionMatrix();
@@ -85,7 +104,9 @@ export function createLantern() {
     },
     // model: an optional loaded glTF scene; it replaces the built-in shape.
     setSkin(skin, model = null) {
+      current = [skin, model];
       const color = new THREE.Color(skin.lantern.color);
+      beam.color.copy(color).lerp(new THREE.Color('#ffffff'), 0.7);
       glass.color.copy(color).multiplyScalar(0.6);
       glass.emissive.copy(color);
       inner.color.copy(color);
@@ -94,7 +115,8 @@ export function createLantern() {
       for (const geometry of parts) geometry.dispose();
       parts.length = 0;
       body = new THREE.Group();
-      if (model) {
+      if (flashlight) styles.flashlight(body);
+      else if (model) {
         const box = new THREE.Box3().setFromObject(model);
         const size = box.getSize(new THREE.Vector3());
         model.scale.multiplyScalar(0.2 / Math.max(size.x, size.y, size.z, 1e-6));
@@ -115,9 +137,14 @@ export function createLantern() {
       flicker += dt;
       const base = holder.userData.base;
       holder.position.set(base.x + Math.cos(phase / 2) * bobAmp * 0.6, base.y - Math.abs(Math.sin(phase / 2)) * bobAmp, base.z);
-      holder.rotation.set(0.12, -0.35, Math.sin(phase / 2) * bobAmp * 2);
-      if (body) body.rotation.z = Math.sin(flicker * 1.7) * 0.04 + Math.sin(phase / 2) * bobAmp * 3;
-      world.intensity = 9 * (0.94 + 0.06 * Math.sin(flicker * 9.1) * Math.sin(flicker * 5.3));
+      holder.rotation.set(flashlight ? 0.05 : 0.12, flashlight ? 0.12 : -0.35, Math.sin(phase / 2) * bobAmp * 2);
+      if (body) body.rotation.z = flashlight ? 0 : Math.sin(flicker * 1.7) * 0.04 + Math.sin(phase / 2) * bobAmp * 3;
+      const waver = 0.94 + 0.06 * Math.sin(flicker * 9.1) * Math.sin(flicker * 5.3);
+      world.intensity = flashlight ? 0.5 : 9 * waver;
+      world.distance = flashlight ? 5 : 11;
+      beam.intensity = flashlight ? 150 * (0.97 + 0.03 * waver) : 0;
+      // The beam sways a little with each step.
+      beam.target.position.x = Math.cos(phase / 2) * bobAmp * 14;
     },
     render(renderer) {
       renderer.clearDepth();

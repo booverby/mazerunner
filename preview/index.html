@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monster preview</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #14161c; color: #dfe3ea; font: 14px/1.4 system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  canvas.drag { cursor: grabbing; }
+  #info { position: fixed; left: 16px; top: 16px; pointer-events: none; }
+  #info h1 { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
+  #hint { position: fixed; left: 16px; bottom: 16px; opacity: .7; }
+  #hint a { color: #9ecbff; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "../vendor/three/build/three.module.js", "three/addons/": "../vendor/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="info"><h1>The Speedster</h1><div id="stats">Loading...</div></div>
+<div id="hint">Drag to turn. Scroll to zoom. Space pauses the spin. <a href="?model=original">Original</a> | <a href="?">New version</a></div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const canvas = document.getElementById('view');
+const stats = document.getElementById('stats');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#14161c');
+const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 1000);
+scene.add(new THREE.HemisphereLight('#ffffff', '#30343f', 2.2));
+const sun = new THREE.DirectionalLight('#ffffff', 2.5);
+sun.position.set(3, 5, 4);
+scene.add(sun);
+
+const pivot = new THREE.Group();
+scene.add(pivot);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(1, 64), new THREE.MeshBasicMaterial({ color: '#1e222b' }));
+floor.rotation.x = -Math.PI / 2;
+scene.add(floor);
+
+let distance = 4, yaw = 0.6, pitch = 0.25, height = 1, spin = true, mixer = null;
+
+const pick = new URLSearchParams(location.search).get('model');
+const file = pick === 'original' ? 'speedster' : 'speedster_v2';
+new GLTFLoader().load(`./model/${file}.glb`, (gltf) => {
+  const model = gltf.scene;
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  model.position.set(-center.x, -box.min.y, -center.z);
+  pivot.add(model);
+  height = size.y;
+  distance = Math.max(size.x, size.y, size.z) * 2.2;
+  floor.scale.setScalar(Math.max(size.x, size.z) * 0.9);
+  let triangles = 0;
+  model.traverse((o) => { if (o.isMesh) triangles += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; });
+  if (gltf.animations.length) {
+    mixer = new THREE.AnimationMixer(model);
+    mixer.clipAction(gltf.animations[0]).play();
+  }
+  stats.textContent = `Size ${size.x.toFixed(2)} x ${size.y.toFixed(2)} x ${size.z.toFixed(2)} | ${Math.round(triangles).toLocaleString()} triangles | ` +
+    (gltf.animations.length ? `${gltf.animations.length} animation(s): ${gltf.animations.map((a) => a.name || 'unnamed').join(', ')}` : 'no animation');
+}, undefined, (err) => { stats.textContent = 'Could not load the model: ' + err.message; });
+
+let dragging = false, lastX = 0, lastY = 0;
+canvas.addEventListener('pointerdown', (e) => { dragging = true; spin = false; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); canvas.classList.add('drag'); });
+canvas.addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  yaw -= (e.clientX - lastX) * 0.01;
+  pitch = Math.max(-1.2, Math.min(1.4, pitch + (e.clientY - lastY) * 0.01));
+  lastX = e.clientX; lastY = e.clientY;
+});
+canvas.addEventListener('pointerup', () => { dragging = false; canvas.classList.remove('drag'); });
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); distance *= Math.exp(e.deltaY * 0.001); }, { passive: false });
+addEventListener('keydown', (e) => { if (e.code === 'Space') spin = !spin; });
+
+const clock = new THREE.Clock();
+function frame() {
+  const dt = clock.getDelta();
+  if (spin) yaw += dt * 0.5;
+  if (mixer) mixer.update(dt);
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio())) {
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  const target = new THREE.Vector3(0, height / 2, 0);
+  camera.position.set(
+    target.x + distance * Math.sin(yaw) * Math.cos(pitch),
+    target.y + distance * Math.sin(pitch),
+    target.z + distance * Math.cos(yaw) * Math.cos(pitch));
+  camera.lookAt(target);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>
