@@ -6,6 +6,7 @@ export const SOUND_SLOTS = [
   { id: 'hit', label: 'Ouch! (a monster hits you)' },
   { id: 'heartbeat', label: 'Heartbeat (one beat)' },
   { id: 'monsterStep', label: 'Monster footstep' },
+  { id: 'monsterRun', label: 'Monster footstep while it chases you' },
   { id: 'monsterNoise', label: 'Monster noise during a hunt' },
   { id: 'monsterSpot', label: 'Monster spots you' },
   { id: 'monsterSwing', label: 'Monster swings' },
@@ -36,6 +37,7 @@ function recipe(name, silly) {
   };
   switch (name) {
     case 'step': return [0.16, (t) => hiss(0.25) * fade(t, 0.12) * 0.9 + Math.sin(TAU * 75 * pitch * t) * fade(t, 0.09) * 0.7];
+    case 'monsterRun':
     case 'monsterStep': return [0.32, (t) => Math.sin(TAU * (silly ? 95 - 150 * t : 48) * t) * fade(t, 0.28) + hiss(0.08) * fade(t, 0.2) * 0.8];
     case 'breath': return [2.4, (t) => {
       const breatheIn = t < 1 ? Math.sin(Math.PI * t) ** 2 : 0;
@@ -62,7 +64,7 @@ function recipe(name, silly) {
   }
 }
 
-function placeholder(ctx, name, silly) {
+export function placeholder(ctx, name, silly) {
   const [seconds, sample] = recipe(name, silly);
   const sr = ctx.sampleRate;
   const buffer = ctx.createBuffer(1, Math.ceil(seconds * sr), sr);
@@ -79,6 +81,16 @@ export function createAudio() {
   let loadId = 0;
   let breath = null;
   let beatWait = 0, noiseWait = 1;
+  const lastTake = {};
+  // A slot can hold several takes; each play picks a different one than last time.
+  const take = (name) => {
+    const slot = buffers[name];
+    if (!Array.isArray(slot)) return slot;
+    let i = Math.floor(Math.random() * slot.length);
+    if (slot.length > 1 && i === lastTake[name]) i = (i + 1) % slot.length;
+    lastTake[name] = i;
+    return slot[i];
+  };
 
   const ensure = () => {
     if (ctx || !Context) return ctx;
@@ -99,7 +111,7 @@ export function createAudio() {
     stopBreath();
     if (!buffers.breath) return;
     const source = ctx.createBufferSource();
-    source.buffer = buffers.breath;
+    source.buffer = take('breath');
     source.loop = true;
     const gain = ctx.createGain();
     gain.gain.value = 0;
@@ -110,23 +122,27 @@ export function createAudio() {
 
   const audio = {
     get running() { return ctx?.state === 'running'; },
-    // files: { slot: full URL or null }. Placeholders play at once; files replace them as they finish loading.
+    // files: { slot: full URL, a list of URLs (takes), or null }. Placeholders play at once; files replace them as they finish loading.
     load(files = {}, { silly = false } = {}) {
       if (!ensure()) return;
       const id = ++loadId;
       buffers = Object.fromEntries(SOUND_SLOTS.map(({ id: slot }) => [slot, placeholder(ctx, slot, silly)]));
       startBreath();
-      for (const [slot, url] of Object.entries(files)) {
-        if (!url || !(slot in buffers)) continue;
-        fetch(url)
-          .then((response) => (response.ok ? response.arrayBuffer() : Promise.reject(new Error(`status ${response.status}`))))
-          .then((bytes) => ctx.decodeAudioData(bytes))
-          .then((buffer) => {
-            if (id !== loadId) return;
-            buffers[slot] = buffer;
-            if (slot === 'breath') startBreath();
-          })
-          .catch((error) => console.warn(`Sound: could not load "${slot}" (${url}); the placeholder plays instead.`, error?.message ?? ''));
+      for (const [slot, value] of Object.entries(files)) {
+        if (!(slot in buffers)) continue;
+        const takes = [];
+        for (const url of [value].flat().filter(Boolean)) {
+          fetch(url)
+            .then((response) => (response.ok ? response.arrayBuffer() : Promise.reject(new Error(`status ${response.status}`))))
+            .then((bytes) => ctx.decodeAudioData(bytes))
+            .then((buffer) => {
+              if (id !== loadId) return;
+              takes.push(buffer);
+              buffers[slot] = takes;
+              if (slot === 'breath') startBreath();
+            })
+            .catch((error) => console.warn(`Sound: could not load "${slot}" (${url}); the placeholder plays instead.`, error?.message ?? ''));
+        }
       }
     },
     // Browsers only start sound after a click or key press; call this from one.
@@ -140,7 +156,7 @@ export function createAudio() {
       if (world) world.gain.setTargetAtTime(on ? 1 : 0, ctx.currentTime, 0.05);
     },
     // at: { x, z } places the sound in the maze, so it comes from a direction and fades with distance.
-    play(name, { volume: v = 1, rate = 1, at = null, buffer = buffers[name] } = {}) {
+    play(name, { volume: v = 1, rate = 1, at = null, buffer = take(name) } = {}) {
       if (!audio.running || !buffer) return;
       const source = ctx.createBufferSource();
       source.buffer = buffer;

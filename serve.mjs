@@ -176,12 +176,24 @@ createServer(async (req, res) => {
   if (!file.startsWith(base)) return res.writeHead(403).end();
   try {
     const data = await readFile(file);
-    res.writeHead(200, {
+    const headers = {
       'Content-Type': types[extname(file)] || 'application/octet-stream',
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
-    });
-    res.end(data);
+      'Accept-Ranges': 'bytes',
+    };
+    // Browsers stream and loop audio in byte ranges; answering those with the whole file garbles playback.
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+    if (range && (range[1] || range[2])) {
+      const size = data.length;
+      const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+      const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+      if (start >= size || start > end) return res.writeHead(416, { 'Content-Range': `bytes */${size}` }).end();
+      res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+      return res.end(req.method === 'HEAD' ? undefined : data.subarray(start, end + 1));
+    }
+    res.writeHead(200, { ...headers, 'Content-Length': data.length });
+    res.end(req.method === 'HEAD' ? undefined : data);
   } catch {
     res.writeHead(404).end('Not found');
   }

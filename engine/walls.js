@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { placeHoles } from './maze.js';
 import { hash3, dataTexture, surfaceTextures, maskTexture, cryptBlockAt, CRYPT_MORTAR } from './textures.js';
 
@@ -497,6 +498,39 @@ function fbm(x, y, z, seed) {
   return 0.65 * valueNoise(x, y, z, seed) + 0.35 * valueNoise(x * 2.03 + 17.1, y * 2.03 + 3.7, z * 2.03 + 9.3, seed + 101);
 }
 
+// A round, lumpy shrub in the hedge look, with leaf sprigs on its top and sides. About 1.9 m wide and tall.
+export function buildBush(style = {}, seed = 1) {
+  const s = { ...DEFAULTS, fringe: 1.4, fringeSize: 0.36, ...style, pattern: 'hedge', opacity: 1 };
+  const sphere = new THREE.IcosahedronGeometry(1, 5);
+  sphere.deleteAttribute('normal');
+  sphere.deleteAttribute('uv');
+  const geometry = mergeVertices(sphere);
+  sphere.dispose();
+  const lobes = Array.from({ length: 6 }, (_, i) => {
+    const y = 0.15 + 0.85 * hash3(i, 1, 7, seed), a = hash3(i, 2, 7, seed) * Math.PI * 2, r = Math.sqrt(1 - y * y);
+    return [Math.cos(a) * r, y, Math.sin(a) * r, 0.12 + 0.14 * hash3(i, 3, 7, seed)];
+  });
+  const at = geometry.attributes.position, colors = [];
+  const H = 1.9, width = 0.95;
+  for (let i = 0; i < at.count; i++) {
+    const x = at.getX(i), y = at.getY(i), z = at.getZ(i);
+    let r = 1 + 0.22 * (fbm(x * 1.7 + seed, y * 1.7, z * 1.7, seed) - 0.5) + 0.07 * (valueNoise(x * 6, y * 6, z * 6, seed + 3) - 0.5);
+    for (const [lx, ly, lz, size] of lobes) r += size * Math.max(0, x * lx + y * ly + z * lz) ** 6;
+    const py = Math.max(0, 0.9 + y * r * 0.95);
+    const squeeze = py < 0.25 ? 0.75 + py : 1;
+    at.setXYZ(i, x * r * width * squeeze, py, z * r * width * squeeze);
+    const shade = (0.45 + 0.55 * Math.min(1, py / H)) * (0.85 + 0.3 * valueNoise(x * 3, y * 3, z * 3, seed + 9));
+    colors.push(shade, shade, shade);
+  }
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  const body = new THREE.Mesh(geometry, hedgeMaterial(s, false));
+  body.castShadow = body.receiveShadow = true;
+  const group = new THREE.Group();
+  group.add(body, buildFringe(geometry, s, H, () => false, seed));
+  return group;
+}
+
 // Tests and the browser console can read the current level's holes as game.holes.
 function exposeHoles() {
   const game = globalThis.window?.game;
@@ -848,9 +882,17 @@ export function buildSmoothWalls(maze,{ cell = 4, wallHeight = 3 } = {}, style =
   const RINGS = 3, DEPTH = 4;
   const iceWindow = holeStyle === 'icewindow', rubble = holeStyle === 'rubble';
   // Rubble gaps get a jagged outline whose steps follow the stone rows; ice windows stay round and clean.
+  // An uneven polygon: a few corners at random distances, straight-ish edges between them.
+  const polygon = (a, h) => {
+    const n = h.corners ?? 6, step = (Math.PI * 2) / n;
+    const u = (((a - (h.turn ?? 0)) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) / step;
+    const i = Math.floor(u), f = u - i;
+    const reach = (k) => 0.8 + 0.4 * hash3(h.x, h.z, k % n, seed + 13);
+    return (reach(i) * (1 - f) + reach(i + 1) * f) * Math.cos(Math.PI / n) / Math.cos((f - 0.5) * step);
+  };
   const rimShape = (a, wob, h, side) => {
-    if (iceWindow) return 1 + 0.12 * wob;
-    if (!rubble) return 1 + 0.45 * wob;
+    if (iceWindow) return 0.5 + 0.5 * polygon(a, h) + 0.08 * wob;
+    if (!rubble) return 0.25 + 0.75 * polygon(a, h) + 0.35 * wob;
     const k = Math.floor((a / (Math.PI * 2) + 1.5 + hash3(h.x, h.z, 1, seed)) * 9) % 9;
     return (Math.abs(Math.cos(a)) > 0.8 ? 0.95 : 0.8) + 0.5 * hash3(k, h.x * 31 + h.z, side, seed + 5) + 0.15 * wob;
   };
@@ -868,7 +910,7 @@ export function buildSmoothWalls(maze,{ cell = 4, wallHeight = 3 } = {}, style =
     for (let k = 0; k < V; k++) loop.push([E, k]);
     for (let i = E; i > 0; i--) loop.push([i, V]);
     for (let k = V; k > 0; k--) loop.push([0, k]);
-    const tc = ((alongX ? z : x) + 0.5) * cell + h.off, ra = h.r, rb = Math.min(h.r * 0.85, 0.58);
+    const tc = ((alongX ? z : x) + 0.5) * cell + h.off, ra = h.r, rb = Math.min(h.r * (h.aspect ?? 0.85), 0.58);
     const side = dx + dz > 0 ? 1 : 0;
     const outer = loop.map(([i, k]) => ({ id: grid(i, k), t: lat((alongX ? oz : ox) + i), y: rowY[k] }));
     const rim = outer.map((o) => {
@@ -910,7 +952,7 @@ export function buildSmoothWalls(maze,{ cell = 4, wallHeight = 3 } = {}, style =
   function tunnel(h) {
     const [A, B] = h.mouths ?? [];
     if (!A || !B) return;
-    const alongX = h.axis === 'x', ra = h.r, rb = Math.min(h.r * 0.85, 0.58);
+    const alongX = h.axis === 'x', ra = h.r, rb = Math.min(h.r * (h.aspect ?? 0.85), 0.58);
     const tc = ((alongX ? h.z : h.x) + 0.5) * cell + h.off;
     // Own copies of the rim, so the tunnel's curved normals do not bend the flat face's shading.
     const copy = (id) => {
@@ -923,7 +965,7 @@ export function buildSmoothWalls(maze,{ cell = 4, wallHeight = 3 } = {}, style =
       const u = q / DEPTH, p = A.plane + (B.plane - A.plane) * u;
       rings.push(A.rim.map((ra0, j) => {
         const a = ra0.a, wob = fbm(Math.cos(a) * 2.3 + u * 3.7, Math.sin(a) * 2.3, h.x + h.z * 7.1, seed + 89) - 0.5;
-        const rho = (ra0.rho + (B.rim[j].rho - ra0.rho) * u) * (1 - (iceWindow ? 0.05 : rubble ? 0.08 : 0.18) * Math.sin(Math.PI * u)) + (iceWindow ? 0.08 : 0.3) * wob;
+        const rho = (ra0.rho + (B.rim[j].rho - ra0.rho) * u) * (1 - (iceWindow ? 0.05 : rubble ? 0.08 : 0.18) * Math.sin(Math.PI * u)) + (iceWindow ? 0.06 : rubble ? 0.3 : 0.12) * wob;
         const t = tc + ra * rho * Math.cos(a), yf = h.y + rb * rho * Math.sin(a);
         const [bx0, , bz0] = alongX ? [p, 0, t] : [t, 0, p];
         const y = (yf * H) / heightAt(bx0, bz0);

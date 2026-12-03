@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildBush } from './walls.js';
 
 export const MONSTER_DEFAULTS = {
   patrolSpeed: 2.4,
@@ -494,9 +495,6 @@ export function createMonsters(maze, config, { solid, opaque, monsterModel = nul
   });
 
   const hideColor = new THREE.Color(config.hides?.color ?? HIDE_DEFAULTS.color);
-  const leaves = [mat({ color: hideColor, roughness: 0.9, flatShading: true, side: THREE.DoubleSide }),
-    mat({ color: hideColor.clone().multiplyScalar(0.75), roughness: 0.9, flatShading: true, side: THREE.DoubleSide })];
-  const leafGeo = own(new THREE.IcosahedronGeometry(1, 1));
   const ringGeo = own(new THREE.RingGeometry(cell * 0.3, cell * 0.44, 40).rotateX(-Math.PI / 2));
   const ringMat = own(new THREE.MeshBasicMaterial({ color: hideColor.clone().lerp(new THREE.Color('#ffffff'), 0.5), transparent: true, opacity: 0.45 }));
   for (const h of maze.hides ?? []) {
@@ -504,13 +502,9 @@ export function createMonsters(maze, config, { solid, opaque, monsterModel = nul
     if (hideModel) prop = hideModel.clone();
     else {
       prop = new THREE.Group();
-      for (let k = 0; k < 9; k++) {
-        const a = (k / 9) * Math.PI * 2 + h.x * 0.7 + h.z * 0.3;
-        const high = k % 2 === 1;
-        const clump = mesh(leafGeo, leaves[k % 2], Math.cos(a) * cell * 0.36, high ? 1.55 : 0.6, Math.sin(a) * cell * 0.36, prop);
-        clump.scale.setScalar(high ? 0.62 : 0.85);
-        clump.rotation.set(a, a * 2, 0);
-      }
+      const bush = buildBush({ ...config.walls, color: hideColor.getStyle() }, h.x * 31 + h.z * 7 + 1);
+      bush.traverse((o) => { if (o.isMesh) { own(o.geometry); own(o.material); } });
+      prop.add(bush);
     }
     mesh(ringGeo, ringMat, 0, 0.02, 0, prop);
     prop.position.set((h.x + 0.5) * cell, 0, (h.z + 0.5) * cell);
@@ -576,6 +570,11 @@ export function createMonsters(maze, config, { solid, opaque, monsterModel = nul
     reset() {
       brain.reset();
       draw(0);
+    },
+    // Redraws the monsters where something else placed them, without their own decisions.
+    redraw(dt) {
+      steps = [];
+      draw(dt);
     },
     dispose() {
       group.removeFromParent();

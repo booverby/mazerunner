@@ -90,7 +90,10 @@ export function placeHoles(maze, { count = 0, seed = 1 } = {}) {
   const taken = new Set();
   const near = (x, z) => holes.some((h) => Math.abs(h.x - x) <= 1 && Math.abs(h.z - z) <= 1);
   const add = (x, z, axis) => {
-    holes.push({ x, z, axis, r: 0.4 + random() * 0.3, off: (random() - 0.5) * 0.6, y: 1.4 + random() * 0.15 });
+    const r = 0.3 + random() * 0.15, off = (random() - 0.5) * 0.6, y = 1.4 + random() * 0.15;
+    // Its own random numbers, so the shape never changes which walls get holes.
+    const shape = rng(x * 131 + z * 977 + Math.round(seed) * 31);
+    holes.push({ x, z, axis, r, off, y, aspect: 0.6 + shape() * 0.55, corners: 5 + Math.floor(shape() * 3), turn: shape() * Math.PI * 2 });
     taken.add(`${x},${z}`);
   };
   for (const m of maze.holeMarks ?? []) {

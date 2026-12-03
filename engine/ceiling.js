@@ -177,7 +177,7 @@ function ceilingMaterial(s, color, lamps, textureSize, extra = {}) {
         normal = cPerturb(-vViewPosition, normal, vec2(dFdx(cH), dFdy(cH)) * cBump, faceDirection);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += diffuseColor.rgb * cBounce * 0.1;
-        ${lamps ? glowFragment('vCPos.xz', (s.glow ?? (s.style === 'vault' ? 2.2 : 0.5)).toFixed(2)) : ''}`);
+        ${lamps ? glowFragment('vCPos.xz', (s.glow ?? (s.style === 'vault' ? 0.9 : 0.5)).toFixed(2)) : ''}`);
   };
   material.customProgramCacheKey = () => `maze-ceiling-${s.style}-${Boolean(lamps)}`;
   return material;

@@ -1,0 +1,312 @@
+[
+ {
+  "file": "sounds/natural/step_garden_grass_classic.wav",
+  "group": "Real footsteps, Classic",
+  "label": "Grass",
+  "slot": "step",
+  "level": "garden",
+  "theme": "classic",
+  "mode": "walk",
+  "credit": "Gravity Sound, CC BY 4.0, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Walking_on_grass_(Gravity_Sound).wav"
+ },
+ {
+  "file": "sounds/natural/step_garden_grass_horror.wav",
+  "group": "Real footsteps, Horror",
+  "label": "Grass",
+  "slot": "step",
+  "level": "garden",
+  "theme": "horror",
+  "mode": "walk",
+  "credit": "Gravity Sound, CC BY 4.0, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Walking_on_grass_(Gravity_Sound).wav"
+ },
+ {
+  "file": "sounds/natural/step_garden_leaves_classic.wav",
+  "group": "Real footsteps, Classic",
+  "label": "Leaves",
+  "slot": "step",
+  "level": "garden",
+  "theme": "classic",
+  "mode": "walk",
+  "credit": "Gravity Sound, CC BY 4.0, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Walking_through_leaves_(Gravity_Sound).wav"
+ },
+ {
+  "file": "sounds/natural/step_garden_leaves_horror.wav",
+  "group": "Real footsteps, Horror",
+  "label": "Leaves",
+  "slot": "step",
+  "level": "garden",
+  "theme": "horror",
+  "mode": "walk",
+  "credit": "Gravity Sound, CC BY 4.0, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Walking_through_leaves_(Gravity_Sound).wav"
+ },
+ {
+  "file": "sounds/natural/step_garden_gravel_classic.wav",
+  "group": "Real footsteps, Classic",
+  "label": "Gravel",
+  "slot": "step",
+  "level": "garden",
+  "theme": "classic",
+  "mode": "walk",
+  "credit": "CC0, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Walking-on-gravel-38827.ogg"
+ },
+ {
+  "file": "sounds/natural/step_garden_gravel_horror.wav",
+  "group": "Real footsteps, Horror",
+  "label": "Gravel",
+  "slot": "step",
+  "level": "garden",
+  "theme": "horror",
+  "mode": "walk",
+  "credit": "CC0, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Walking-on-gravel-38827.ogg"
+ },
+ {
+  "file": "sounds/natural/step_dungeon_concrete_classic.wav",
+  "group": "Real footsteps, Classic",
+  "label": "Hard floor",
+  "slot": "step",
+  "level": "dungeon",
+  "theme": "classic",
+  "mode": "walk",
+  "credit": "Pwaivers, CC BY-SA 3.0, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Concrete_Steps_2.ogg"
+ },
+ {
+  "file": "sounds/natural/step_dungeon_concrete_horror.wav",
+  "group": "Real footsteps, Horror",
+  "label": "Hard floor",
+  "slot": "step",
+  "level": "dungeon",
+  "theme": "horror",
+  "mode": "walk",
+  "credit": "Pwaivers, CC BY-SA 3.0, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Concrete_Steps_2.ogg"
+ },
+ {
+  "file": "sounds/natural/step_dungeon_stairs_classic.wav",
+  "group": "Real footsteps, Classic",
+  "label": "Stone stairs",
+  "slot": "step",
+  "level": "dungeon",
+  "theme": "classic",
+  "mode": "walk",
+  "credit": "Hippocampuz, CC BY-SA 4.0, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Pasos_en_escalera_de_caracol.ogg"
+ },
+ {
+  "file": "sounds/natural/step_dungeon_stairs_horror.wav",
+  "group": "Real footsteps, Horror",
+  "label": "Stone stairs",
+  "slot": "step",
+  "level": "dungeon",
+  "theme": "horror",
+  "mode": "walk",
+  "credit": "Hippocampuz, CC BY-SA 4.0, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Pasos_en_escalera_de_caracol.ogg"
+ },
+ {
+  "file": "sounds/natural/step_ice_snow2_classic.wav",
+  "group": "Real footsteps, Classic",
+  "label": "Crunchy snow",
+  "slot": "step",
+  "level": "ice",
+  "theme": "classic",
+  "mode": "walk",
+  "credit": "Lukas Beck, CC BY 4.0, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Walking_through_snow.mp3"
+ },
+ {
+  "file": "sounds/natural/step_ice_snow2_horror.wav",
+  "group": "Real footsteps, Horror",
+  "label": "Crunchy snow",
+  "slot": "step",
+  "level": "ice",
+  "theme": "horror",
+  "mode": "walk",
+  "credit": "Lukas Beck, CC BY 4.0, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Walking_through_snow.mp3"
+ },
+ {
+  "file": "sounds/natural/step_ice_snow_classic.wav",
+  "group": "Real footsteps, Classic",
+  "label": "Soft snow",
+  "slot": "step",
+  "level": "ice",
+  "theme": "classic",
+  "mode": "walk",
+  "credit": "Cl\u00e9ment Bucco-Lechat, CC BY-SA 3.0, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Man_walking_on_the_snow.ogg"
+ },
+ {
+  "file": "sounds/natural/step_ice_snow_horror.wav",
+  "group": "Real footsteps, Horror",
+  "label": "Soft snow",
+  "slot": "step",
+  "level": "ice",
+  "theme": "horror",
+  "mode": "walk",
+  "credit": "Cl\u00e9ment Bucco-Lechat, CC BY-SA 3.0, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Man_walking_on_the_snow.ogg"
+ },
+ {
+  "file": "sounds/natural/heartbeat_classic.wav",
+  "group": "Other real sounds",
+  "label": "Heartbeat",
+  "slot": "heartbeat",
+  "level": null,
+  "theme": "classic",
+  "mode": "once",
+  "credit": "ezwa, Public domain, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Heartbeat_mitral_valve_150_bpm.ogg"
+ },
+ {
+  "file": "sounds/natural/heartbeat_horror.wav",
+  "group": "Other real sounds",
+  "label": "Heartbeat, deeper",
+  "slot": "heartbeat",
+  "level": null,
+  "theme": "horror",
+  "mode": "once",
+  "credit": "ezwa, Public domain, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Heartbeat_mitral_valve_150_bpm.ogg"
+ },
+ {
+  "file": "sounds/natural/breath_classic.wav",
+  "group": "Other real sounds",
+  "label": "Breathing (loops)",
+  "slot": "breath",
+  "level": null,
+  "theme": "classic",
+  "mode": "once",
+  "credit": "hugh, Public domain, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Breathing_man.ogg"
+ },
+ {
+  "file": "sounds/natural/breath_horror.wav",
+  "group": "Other real sounds",
+  "label": "Breathing, heavier (loops)",
+  "slot": "breath",
+  "level": null,
+  "theme": "horror",
+  "mode": "once",
+  "credit": "hugh, Public domain, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Breathing_man.ogg"
+ },
+ {
+  "file": "sounds/natural/door_classic.wav",
+  "group": "Other real sounds",
+  "label": "Door creak",
+  "slot": "door",
+  "level": null,
+  "theme": "classic",
+  "mode": "once",
+  "credit": "stephan, Public domain, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Door_handle_creaking.ogg"
+ },
+ {
+  "file": "sounds/natural/door_horror.wav",
+  "group": "Other real sounds",
+  "label": "Rusty crypt door",
+  "slot": "door",
+  "level": null,
+  "theme": "horror",
+  "mode": "once",
+  "credit": "stephan, Public domain, Wikimedia Commons",
+  "source": "https://commons.wikimedia.org/wiki/File:Rusty_metal_door_clasp.ogg"
+ },
+ {
+  "file": "sounds/steps/garden_grass.wav",
+  "level": "garden",
+  "label": "Soft grass",
+  "group": "Computer-made footsteps (earlier)",
+  "slot": "step",
+  "mode": "walk",
+  "credit": "Made from the class recording"
+ },
+ {
+  "file": "sounds/steps/garden_gravel.wav",
+  "level": "garden",
+  "label": "Gravel path",
+  "group": "Computer-made footsteps (earlier)",
+  "slot": "step",
+  "mode": "walk",
+  "credit": "Made from the class recording"
+ },
+ {
+  "file": "sounds/steps/garden_leaves.wav",
+  "level": "garden",
+  "label": "Dry leaves",
+  "group": "Computer-made footsteps (earlier)",
+  "slot": "step",
+  "mode": "walk",
+  "credit": "Made from the class recording"
+ },
+ {
+  "file": "sounds/steps/garden_mud.wav",
+  "level": "garden",
+  "label": "Wet mud",
+  "group": "Computer-made footsteps (earlier)",
+  "slot": "step",
+  "mode": "walk",
+  "credit": "Made from the class recording"
+ },
+ {
+  "file": "sounds/steps/crypt_stone.wav",
+  "level": "dungeon",
+  "label": "Dry stone floor",
+  "group": "Computer-made footsteps (earlier)",
+  "slot": "step",
+  "mode": "walk",
+  "credit": "Made from the class recording"
+ },
+ {
+  "file": "sounds/steps/crypt_wet_stone.wav",
+  "level": "dungeon",
+  "label": "Wet stone with puddles",
+  "group": "Computer-made footsteps (earlier)",
+  "slot": "step",
+  "mode": "walk",
+  "credit": "Made from the class recording"
+ },
+ {
+  "file": "sounds/steps/crypt_echo.wav",
+  "level": "dungeon",
+  "label": "Big echoing hall",
+  "group": "Computer-made footsteps (earlier)",
+  "slot": "step",
+  "mode": "walk",
+  "credit": "Made from the class recording"
+ },
+ {
+  "file": "sounds/steps/ice_snow.wav",
+  "level": "ice",
+  "label": "Crunchy snow",
+  "group": "Computer-made footsteps (earlier)",
+  "slot": "step",
+  "mode": "walk",
+  "credit": "Made from the class recording"
+ },
+ {
+  "file": "sounds/steps/ice_hard.wav",
+  "level": "ice",
+  "label": "Hard ice",
+  "group": "Computer-made footsteps (earlier)",
+  "slot": "step",
+  "mode": "walk",
+  "credit": "Made from the class recording"
+ },
+ {
+  "file": "sounds/steps/ice_cave_echo.wav",
+  "level": "ice",
+  "label": "Ice with cave echo",
+  "group": "Computer-made footsteps (earlier)",
+  "slot": "step",
+  "mode": "walk",
+  "credit": "Made from the class recording"
+ }
+]

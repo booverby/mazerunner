@@ -4,7 +4,7 @@ import { seeded } from './monsters.js';
 
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const STYLES = {
-  torch: { color: '#ff9a3c', intensity: 9, distance: 11, height: 1.75, spacing: 3, glowSize: 1.3, glowAmount: 0.55, glowRadius: 2.4, scale: 1 },
+  torch: { color: '#ff9a3c', intensity: 9, distance: 11, height: 1.75, spacing: 3, glowSize: 1.3, glowAmount: 0.28, glowRadius: 0.85, scale: 1 },
   crystal: { color: '#4ff2d8', intensity: 3, distance: 9, height: 0, spacing: 3, glowSize: 1.1, glowAmount: 0.3, glowRadius: 1.9, scale: 1 },
 };
 const warned = new Set();

@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mazerunner sound design</title>
+<style>
+  :root { --bg: #0b0a10; --panel: #17151f; --line: #2c2938; --text: #e9e6f2; --dim: #9a94ad; --accent: #6dff3a; --warn: #ffb14a; --bad: #ff6a6a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, sans-serif; }
+  main { max-width: 820px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { margin: 0 0 4px; font-size: 28px; }
+  h2 { margin: 32px 0 12px; font-size: 18px; color: var(--dim); font-weight: 600; }
+  h3 { margin: 0; font-size: 20px; }
+  p { margin: 0; color: var(--dim); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+  button, .file { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; cursor: pointer; text-align: left; }
+  button:hover, .file:hover { border-color: var(--dim); }
+  button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button small { display: block; margin-top: 4px; color: var(--dim); }
+  button small.real { color: var(--accent); }
+  button small.failed { color: var(--warn); }
+  button.primary { background: var(--accent); color: #08120a; border-color: var(--accent); font-weight: 600; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; background: var(--line); }
+  .dot.good { background: var(--accent); } .dot.work { background: var(--warn); } .dot.replace { background: var(--bad); }
+  #panel { position: sticky; top: 0; z-index: 2; margin-top: 16px; padding: 16px; background: #1d1a28; border: 1px solid var(--line); border-radius: 14px; }
+  .sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 4px 24px; margin-top: 12px; }
+  .slider { display: grid; grid-template-columns: 84px 1fr 64px; align-items: center; gap: 8px; color: var(--dim); }
+  .slider output { color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  input[type=text], textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  textarea { min-height: 140px; margin-top: 12px; }
+  .file input { display: none; }
+  .check { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+  .check input { accent-color: var(--accent); width: 18px; height: 18px; }
+  details { margin-top: 32px; } summary { color: var(--dim); cursor: pointer; font-weight: 600; }
+  .hint { font-size: 14px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sound design</h1>
+  <p>Pick a sound, shape it with the sliders, and write down what you think. Nothing here changes the game. Copy your notes at the bottom and send them to Claude.</p>
+
+  <div class="row" id="themes"></div>
+  <div class="row" id="levels"></div>
+
+  <section id="panel"></section>
+
+  <h2>All sounds (click to pick and play)</h2>
+  <div class="grid" id="sounds"></div>
+
+  <h2>Scene: hear sounds together</h2>
+  <p>Turn on several at once to judge how they fit. They use your slider settings.</p>
+  <div class="row" id="scene"></div>
+  <div class="sliders"><label class="slider">Monster <input type="range" id="distance" min="0" max="100" value="40"><output id="distance-out"></output></label></div>
+
+  <h2>Music (click to start, click again to stop)</h2>
+  <div class="grid" id="music"></div>
+  <div class="sliders"><label class="slider">Music <input type="range" id="music-volume" min="0" max="100" value="60"><output id="music-out"></output></label></div>
+
+  <h2>Your notes</h2>
+  <p>Every sound you rated, changed or wrote a note on is listed here.</p>
+  <div class="row"><button class="primary" id="copy">Copy notes for Claude</button><button id="clear">Clear all notes and settings</button><span id="copied" class="hint"></span></div>
+  <textarea id="summary" readonly></textarea>
+
+  <details id="editions-block" hidden>
+    <summary>Earlier experiments (not in the game)</summary>
+    <div id="editions"></div>
+  </details>
+</main>
+
+<script type="module">
+import { SOUND_SLOTS, placeholder } from './engine/audio.js';
+
+const MUSIC_LAYERS = [{ id: 'calm', label: 'Calm music' }, { id: 'tense', label: 'Tense music' }, { id: 'danger', label: 'Danger music' }];
+const STATUSES = [{ id: 'good', label: 'Good' }, { id: 'work', label: 'Needs work' }, { id: 'replace', label: 'Replace' }];
+// Footsteps are judged as a row of steps; `gap` is the time between them in seconds.
+const STEPPED = { step: 0.5, monsterStep: 0.75, monsterRun: 0.3, heartbeat: 0.55, tick: 1 };
+const SLIDERS = [
+  { id: 'volume', label: 'Volume', min: 0, max: 150, start: 100, show: (v) => `${v}%` },
+  { id: 'pitch', label: 'Pitch', min: -12, max: 12, start: 0, show: (v) => (v > 0 ? `+${v}` : `${v}`) },
+  { id: 'dark', label: 'Darkness', min: 0, max: 100, start: 0, show: (v) => `${v}%` },
+  { id: 'echo', label: 'Echo', min: 0, max: 100, start: 0, show: (v) => `${v}%` },
+];
+const SCENE = [
+  { id: 'music', label: 'Music' },
+  { id: 'walk', label: 'You walking', slot: 'step', gap: 0.5, gain: 0.55 },
+  { id: 'breath', label: 'You out of breath', slot: 'breath', loop: true, gain: 0.8 },
+  { id: 'monsterWalk', label: 'Monster walking', slot: 'monsterStep', gap: 0.75, gain: 0.9, far: true },
+  { id: 'monsterRun', label: 'Monster chasing', slot: 'monsterRun', gap: 0.3, gain: 1.3, far: true },
+  { id: 'noise', label: 'Monster noise', slot: 'monsterNoise', gap: 2, gain: 0.9, far: true },
+  { id: 'heart', label: 'Heartbeat', slot: 'heartbeat', gap: 0.5, gain: 0.8 },
+];
+
+const gameName = new URLSearchParams(location.search).get('game') || 'default';
+const gameUrl = `./games/${gameName}/`;
+const config = await (await fetch(gameUrl + 'game.json')).json();
+const themes = config.themes?.length ? config.themes : [{ id: 'classic', name: 'Classic' }];
+const levels = config.levels ?? [];
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter((c) => c != null));
+  return node;
+};
+const fileName = (path) => path.split('/').pop();
+const takesOf = (file) => [file].flat().filter(Boolean);
+
+let theme = themes.find((t) => t.id === 'horror') ?? themes[0];
+let stage = levels[0] ?? {};
+let picked = SOUND_SLOTS[0].id;
+let loopTimer = null;
+let playingMusic = null;
+let loadId = 0;
+let bank = {};
+const sceneTimers = {};
+
+// Same order as the game: the level's own choice, then the theme's, then the theme's choice for that level.
+const filesFor = (section) => ({ ...config[section], ...stage[section], ...theme[section], ...theme.levels?.[stage.id]?.[section] });
+
+// ---- Notes and slider settings, kept in this browser ----
+const storeKey = `mazerunner.sounddesign.${gameName}`;
+let notes = {};
+try { notes = JSON.parse(localStorage.getItem(storeKey)) ?? {}; } catch {}
+const noteKey = (slot) => `${theme.id}/${slot}`;
+const blank = () => ({ ...Object.fromEntries(SLIDERS.map((s) => [s.id, s.start])), status: '', note: '' });
+const design = (slot) => ({ ...blank(), ...notes[noteKey(slot)] });
+function setDesign(slot, change) {
+  notes[noteKey(slot)] = { ...design(slot), ...change };
+  try { localStorage.setItem(storeKey, JSON.stringify(notes)); } catch {}
+  writeSummary();
+}
+const touched = (d) => d.status || d.note || SLIDERS.some((s) => d[s.id] !== s.start);
+
+// ---- Sound engine for this page ----
+const ctx = new (globalThis.AudioContext ?? globalThis.webkitAudioContext)();
+const master = ctx.createGain();
+master.connect(ctx.destination);
+const room = ctx.createConvolver();
+{
+  const seconds = 1.8, n = Math.ceil(seconds * ctx.sampleRate);
+  const impulse = ctx.createBuffer(2, n, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const data = impulse.getChannelData(c);
+    let low = 0;
+    for (let i = 0; i < n; i++) { low += 0.25 * (Math.random() * 2 - 1 - low); data[i] = low * Math.exp((-6.9 * i) / n); }
+  }
+  room.buffer = impulse;
+}
+room.connect(master);
+const wake = () => ctx.resume().catch(() => {});
+
+function loadBank() {
+  const id = ++loadId;
+  const sounds = filesFor('sounds');
+  bank = {};
+  for (const { id: slot } of SOUND_SLOTS) {
+    const files = takesOf(sounds[slot]);
+    const entry = bank[slot] = { takes: [placeholder(ctx, slot, Boolean(theme.silly))], names: [], kind: 'standin', last: -1 };
+    if (!files.length) continue;
+    entry.names = files.map(fileName);
+    entry.kind = 'loading';
+    Promise.all(files.map((file) => fetch(gameUrl + file)
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+      .then((bytes) => ctx.decodeAudioData(bytes))))
+      .then((buffers) => { if (id === loadId) { Object.assign(entry, { takes: buffers, kind: 'file' }); refresh(); } })
+      .catch(() => { if (id === loadId) { entry.kind = 'missing'; refresh(); } });
+  }
+}
+
+// Plays one take through the slot's slider settings. Returns the source so loops can be stopped.
+function play(slot, { take = null, gain = 1, vary = false, loop = false, far = 0 } = {}) {
+  const entry = bank[slot];
+  if (!entry) return null;
+  let i = take ?? Math.floor(Math.random() * entry.takes.length);
+  if (take == null && entry.takes.length > 1 && i === entry.last) i = (i + 1) % entry.takes.length;
+  entry.last = i;
+  const d = design(slot);
+  const source = ctx.createBufferSource();
+  source.buffer = entry.takes[i];
+  source.loop = loop;
+  source.playbackRate.value = 2 ** (d.pitch / 12) * (vary ? 0.9 + Math.random() * 0.2 : 1);
+  const tone = ctx.createBiquadFilter();
+  tone.type = 'lowpass';
+  // Darkness removes the bright part of the sound; distance does the same, as in real life.
+  tone.frequency.value = 20000 * (400 / 20000) ** Math.min(1, d.dark / 100 + far * 0.45);
+  const level = ctx.createGain();
+  level.gain.value = (d.volume / 100) * gain * (1 - 0.85 * far);
+  const wet = ctx.createGain();
+  wet.gain.value = (d.echo / 100) * 1.4 + far * 0.3;
+  source.connect(tone).connect(level).connect(master);
+  level.connect(wet).connect(room);
+  source.start();
+  return source;
+}
+
+function audition(slot, take = null) {
+  wake();
+  const gap = STEPPED[slot];
+  const times = gap && take == null ? 4 : 1;
+  for (let i = 0; i < times; i++) setTimeout(() => play(slot, { take, vary: times > 1 }), i * (gap ?? 0) * 1000);
+  return times * (gap ?? 0);
+}
+
+function stopLoop() {
+  clearInterval(loopTimer);
+  loopTimer = null;
+}
+function toggleLoop() {
+  if (loopTimer) { stopLoop(); return renderPanel(); }
+  wake();
+  const gap = STEPPED[picked] ?? Math.max(0.4, bank[picked].takes[0].duration / 2 ** (design(picked).pitch / 12) + 0.3);
+  play(picked, { vary: Boolean(STEPPED[picked]) });
+  loopTimer = setInterval(() => play(picked, { vary: Boolean(STEPPED[picked]) }), gap * 1000);
+  renderPanel();
+}
+
+// ---- Design panel for the picked sound ----
+function renderPanel() {
+  const slot = SOUND_SLOTS.find((s) => s.id === picked);
+  const entry = bank[picked];
+  const d = design(picked);
+  const source = {
+    standin: 'Computer-made stand-in. No recording yet.',
+    loading: 'Loading...',
+    missing: `File missing: ${entry.names.join(', ')}. The stand-in plays.`,
+    file: entry.names.length > 1 ? `${entry.names.length} takes. The game picks a different one each time.` : entry.names[0],
+    trial: `Trying your file: ${entry.names[0]}. It is not saved in the game.`,
+  }[entry.kind];
+
+  const sliders = el('div', { className: 'sliders' }, ...SLIDERS.map((s) => {
+    const out = el('output', { textContent: s.show(d[s.id]) });
+    const input = el('input', { type: 'range', min: s.min, max: s.max, value: d[s.id] });
+    input.oninput = () => { setDesign(picked, { [s.id]: Number(input.value) }); out.textContent = s.show(Number(input.value)); markGrid(); };
+    input.onchange = () => { if (!loopTimer) audition(picked); };
+    return el('label', { className: 'slider' }, s.label, input, out);
+  }));
+
+  const takeButtons = entry.takes.length > 1
+    ? entry.takes.map((_, i) => el('button', { textContent: `Take ${i + 1}`, onclick: () => audition(picked, i) })) : [];
+
+  const fileInput = el('input', { type: 'file', accept: 'audio/*' });
+  fileInput.onchange = async () => {
+    const file = fileInput.files[0];
+    if (!file) return;
+    try {
+      const buffer = await ctx.decodeAudioData(await file.arrayBuffer());
+      Object.assign(entry, { takes: [buffer], names: [file.name], kind: 'trial', last: -1 });
+      refresh();
+      audition(picked);
+    } catch { alert('This file could not be read as sound.'); }
+  };
+
+  const note = el('input', { type: 'text', value: d.note, placeholder: 'What should change? For example: too loud, should sound wetter, more scary' });
+  note.oninput = () => { setDesign(picked, { note: note.value }); markGrid(); };
+
+  $('panel').replaceChildren(
+    el('h3', { textContent: slot.label }),
+    el('p', { className: 'hint', textContent: source }),
+    el('div', { className: 'row' },
+      el('button', { className: 'primary', textContent: 'Play', onclick: () => audition(picked) }),
+      el('button', { textContent: loopTimer ? 'Stop repeating' : 'Repeat', className: loopTimer ? 'on' : '', onclick: toggleLoop }),
+      ...takeButtons),
+    sliders,
+    el('div', { className: 'row' },
+      ...STATUSES.map((s) => el('button', {
+        className: d.status === s.id ? 'on' : '',
+        onclick: () => { setDesign(picked, { status: d.status === s.id ? '' : s.id }); refresh(); },
+      }, el('span', { className: `dot ${s.id}` }), s.label)),
+      el('label', { className: 'file' }, 'Try your own file', fileInput),
+      entry.kind === 'trial' ? el('button', { textContent: 'Back to game sound', onclick: () => { loadBank(); refresh(); } }) : null,
+      el('button', { textContent: 'Reset sliders', onclick: () => { setDesign(picked, Object.fromEntries(SLIDERS.map((s) => [s.id, s.start]))); refresh(); } })),
+    el('div', { className: 'row' }, note),
+  );
+}
+
+function markGrid() {
+  for (const button of $('sounds').children) {
+    const d = design(button.dataset.slot);
+    button.querySelector('.dot').className = `dot ${d.status || (touched(d) ? 'work' : '')}`;
+  }
+}
+
+function renderGrid() {
+  $('sounds').replaceChildren(...SOUND_SLOTS.map(({ id, label }) => {
+    const entry = bank[id];
+    const d = design(id);
+    const text = { standin: 'Stand-in', loading: 'Loading...', missing: `Missing: ${entry.names[0]}`, trial: `Trying: ${entry.names[0]}`,
+      file: entry.names.length > 1 ? `${entry.names.length} takes` : entry.names[0] }[entry.kind];
+    const button = el('button', { className: id === picked ? 'on' : '' },
+      el('span', { className: `dot ${d.status || (touched(d) ? 'work' : '')}` }), label,
+      el('small', { textContent: text, className: entry.kind === 'missing' ? 'failed' : entry.kind === 'standin' ? '' : 'real' }));
+    button.dataset.slot = id;
+    button.onclick = () => { stopLoop(); picked = id; refresh(); audition(id); };
+    return button;
+  }));
+}
+
+// ---- Scene ----
+const distance = () => $('distance').value / 100;
+function stopScene(id) {
+  clearInterval(sceneTimers[id]?.timer);
+  try { sceneTimers[id]?.source?.stop(); } catch {}
+  delete sceneTimers[id];
+}
+function startScene(part) {
+  wake();
+  if (part.id === 'music') return startMusic(sceneMusic());
+  if (part.loop) { sceneTimers[part.id] = { source: play(part.slot, { loop: true, gain: part.gain }) }; return; }
+  const tick = () => play(part.slot, { gain: part.gain, vary: true, far: part.far ? distance() : 0 });
+  tick();
+  sceneTimers[part.id] = { timer: setInterval(tick, part.gap * 1000) };
+}
+function renderScene() {
+  for (const id of Object.keys(sceneTimers)) stopScene(id);
+  $('scene').replaceChildren(...SCENE.map((part) => {
+    const box = el('input', { type: 'checkbox' });
+    box.onchange = () => (box.checked ? startScene(part) : part.id === 'music' ? stopMusic() : stopScene(part.id));
+    return el('label', { className: 'check' }, box, part.label);
+  }));
+}
+
+// ---- Music ----
+const musicLevel = () => $('music-volume').value / 100;
+const sceneMusic = () => { const m = filesFor('music'); return m.calm ?? m.tense ?? m.danger; };
+function stopMusic() {
+  playingMusic?.player.pause();
+  playingMusic?.button?.classList.remove('on');
+  playingMusic = null;
+}
+function startMusic(file, button = null) {
+  stopMusic();
+  if (!file) return;
+  const player = new Audio(gameUrl + file);
+  player.loop = true;
+  player.volume = musicLevel();
+  player.play().catch(() => stopMusic());
+  button?.classList.add('on');
+  playingMusic = { file, player, button };
+}
+function renderMusic() {
+  stopMusic();
+  const music = filesFor('music');
+  $('music').replaceChildren(...MUSIC_LAYERS.map(({ id, label }) => {
+    const file = music[id];
+    const standIn = !file || fileName(file).startsWith('placeholder');
+    const button = el('button', { disabled: !file }, label,
+      el('small', { textContent: file ? fileName(file) : 'No music', className: standIn ? '' : 'real' }));
+    if (file) button.onclick = () => (playingMusic?.button === button ? stopMusic() : (wake(), startMusic(file, button)));
+    return button;
+  }));
+}
+
+// ---- Notes summary ----
+function writeSummary() {
+  const lines = [];
+  for (const t of themes) for (const { id, label } of SOUND_SLOTS) {
+    const d = { ...blank(), ...notes[`${t.id}/${id}`] };
+    if (!touched(d)) continue;
+    const parts = [];
+    if (d.status) parts.push(STATUSES.find((s) => s.id === d.status).label);
+    const moved = SLIDERS.filter((s) => d[s.id] !== s.start).map((s) => `${s.label.toLowerCase()} ${s.show(d[s.id])}`);
+    if (moved.length) parts.push(moved.join(', '));
+    if (d.note) parts.push(`"${d.note}"`);
+    lines.push(`${t.name} / ${label} (${id}): ${parts.join('. ')}`);
+  }
+  $('summary').value = lines.length ? `Sound design notes for ${config.title}\n\n${lines.join('\n')}` : 'No notes yet.';
+}
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('summary').value); $('copied').textContent = 'Copied. Paste it in the chat.'; }
+  catch { $('summary').select(); $('copied').textContent = 'Select the text and copy it.'; }
+};
+$('clear').onclick = () => {
+  if (!confirm('Delete all your notes and slider settings on this page? This cannot be undone.')) return;
+  notes = {};
+  try { localStorage.removeItem(storeKey); } catch {}
+  writeSummary();
+  refresh();
+};
+
+// ---- Page ----
+function refresh() { renderPanel(); renderGrid(); }
+function render() {
+  stopLoop();
+  loadBank();
+  $('themes').replaceChildren(...themes.map((t) => el('button', {
+    textContent: t.name, className: t === theme ? 'on' : '', onclick: () => { theme = t; render(); },
+  })));
+  $('levels').replaceChildren(...levels.map((l) => el('button', {
+    textContent: theme.levels?.[l.id]?.name ?? l.name, className: l === stage ? 'on' : '', onclick: () => { stage = l; render(); },
+  })));
+  refresh();
+  renderScene();
+  renderMusic();
+}
+
+$('distance').oninput = () => { $('distance-out').textContent = distance() < 0.34 ? 'Close' : distance() < 0.67 ? 'Near' : 'Far'; };
+$('music-volume').oninput = () => { $('music-out').textContent = `${$('music-volume').value}%`; if (playingMusic) playingMusic.player.volume = musicLevel(); };
+$('distance').oninput();
+$('music-volume').oninput();
+writeSummary();
+render();
+
+// Earlier experiments: candidate sounds that are not used in the game.
+const editions = await fetch(gameUrl + 'sounds/editions.json').then((r) => (r.ok ? r.json() : [])).catch(() => []);
+if (editions.length) {
+  const levelNames = Object.fromEntries(levels.map((l) => [l.id, l.name]));
+  const hear = (edition) => {
+    for (let i = 0; i < (edition.mode === 'walk' ? 4 : 1); i++) setTimeout(() => {
+      const player = new Audio(gameUrl + edition.file);
+      player.preservesPitch = false;
+      if (edition.mode === 'walk') player.playbackRate = 0.92 + Math.random() * 0.16;
+      player.play().catch(() => {});
+    }, i * 480);
+  };
+  const groups = [...new Set(editions.map((e) => e.group ?? 'Editions'))];
+  $('editions-block').hidden = false;
+  $('editions').replaceChildren(...groups.flatMap((group) => [
+    el('h2', { textContent: group }),
+    el('div', { className: 'grid' }, ...editions.filter((e) => (e.group ?? 'Editions') === group).map((e) => el('button',
+      { onclick: () => hear(e) }, `${editions.indexOf(e) + 1}. ${e.label}`,
+      el('small', { textContent: levelNames[e.level] ?? '', className: 'real' }),
+      el('small', { textContent: e.credit ?? '' })))),
+  ]));
+}
+</script>
+</body>
+</html>

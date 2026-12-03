@@ -5,6 +5,7 @@ import { buildWorld, loadModel } from './world.js';
 import { createAudio } from './audio.js';
 import { createAdmin, createShared } from './admin.js';
 import { createMusic } from './music.js';
+import { createIntro } from './intro.js';
 import { createMapPeek, drawMap, musicIntensity } from './abilities.js';
 import { createLantern, readSkins } from './skins.js';
 import { createMenu } from './menu.js';
@@ -68,7 +69,6 @@ const TICK = 0.05;
 
 // Sections a level may override; each is merged one level deep over the top-level section.
 const LEVEL_SECTIONS = ['size', 'look', 'walls', 'rules', 'models', 'sounds', 'keys', 'monsters', 'hides', 'abilities', 'music', 'pedestal', 'decor'];
-const STEP_LENGTH = 2.1;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 // A theme lays its own choices over each level: first for all levels, then for that one level.
@@ -166,7 +166,6 @@ async function start() {
   let current = -1;
   let builtAs = null;
   let rules = {};
-  let strideHeard = 0;
   let tickHeard = Infinity;
   const canvas = renderer.domElement;
   // Low, Medium or High: pixel ratio, post effects, shadows, mist and counts change at once.
@@ -292,12 +291,12 @@ async function start() {
     caught = false;
     mapPeek.reset();
     Object.assign(game, { time: 0, hidden: false, threat: 0, intensity: 0 });
-    strideHeard = player.stride;
     tickHeard = Infinity;
     sounds.reset();
     music?.setIntensity(0);
   };
   const startPlaying = () => {
+    intro.stopMusic();
     setState('playing');
     menu.hide();
     sounds.wake();
@@ -330,6 +329,16 @@ async function start() {
     return true;
   };
 
+  const horror = themes.find((t) => t.id === 'horror');
+  const intro = createIntro({
+    videoUrl: gameUrl + 'intro/intro.mp4',
+    musicUrl: gameUrl + (horror?.music?.calm ?? config.music.calm),
+  });
+  const watchIntro = async ({ showMenu = true } = {}) => {
+    await intro.play({ volume: settings.musicVolume / 100 });
+    if (showMenu) showMainMenu();
+  };
+
   const showMainMenu = () => screen({
     title: config.title,
     text: text.controls,
@@ -338,6 +347,7 @@ async function start() {
       { label: text.howToPlay, onClick: showHowToPlay },
       { label: text.skins, onClick: () => showSkins(0) },
       { label: text.settings, onClick: () => openSettings(showMainMenu) },
+      { label: 'Watch intro', onClick: () => watchIntro() },
       { label: text.admin, onClick: () => { escapeBack = admin.close; admin.open(); } },
     ],
   });
@@ -468,7 +478,8 @@ async function start() {
     const levelCfg = levelConfig(config, level, active);
     const monsterUrl = uploaded('monster', level.id);
     const soundFiles = Object.fromEntries(Object.entries(levelCfg.sounds)
-      .map(([slot, file]) => [slot, uploaded('sound', slot) ?? (file ? gameUrl + file : null)]));
+      .map(([slot, file]) => [slot, uploaded('sound', slot)
+        ?? (Array.isArray(file) ? file.map((take) => gameUrl + take) : file ? gameUrl + file : null)]));
     const builtNow = JSON.stringify([index, active.id, dark, monsterUrl, soundFiles]);
     const sameWorld = builtNow === builtAs && world;
     const files = Object.fromEntries(Object.entries(musicFiles(levelCfg))
@@ -618,8 +629,15 @@ async function start() {
   });
 
   screen({ title: text.loading });
+  // The intro runs over the loading screen on a first visit; the level keeps building behind it.
+  const introKey = `mazerunner.introSeen.${gameName}`;
+  let seenIntro = false;
+  try { seenIntro = localStorage.getItem(introKey) === '1'; } catch {}
+  const introDone = seenIntro ? null : watchIntro({ showMenu: false });
+  try { localStorage.setItem(introKey, '1'); } catch {}
   // The furthest unlocked level is built behind the main menu; if it fails, Play still shows the error.
   await queueLevel(progress.unlocked).catch((error) => console.error(error));
+  await introDone;
   showMainMenu();
 
   // One simulation tick, shared by the animation frame and game.step.
@@ -637,16 +655,12 @@ async function start() {
       const at = world.monsters.list[event.monster];
       if (event.type === 'spot') sounds.play('monsterSpot', { at });
       else if (event.type === 'swing') sounds.play('monsterSwing', { at });
-      else if (event.type === 'step') sounds.play('monsterStep', { at: event, volume: event.state === 'chase' ? 1.3 : 0.9, rate: 0.9 + Math.random() * 0.2 });
+      else if (event.type === 'step') sounds.play(event.state === 'chase' ? 'monsterRun' : 'monsterStep', { at: event, volume: event.state === 'chase' ? 1.3 : 0.9, rate: 0.9 + Math.random() * 0.2 });
       else if (event.type === 'hit') { loseLife(); break; }
     }
     game.threat = world.monsters.threat;
     const hunters = world.monsters.list.filter((m) => m.state === 'chase' || m.state === 'windup');
     sounds.update(dt, { breath: 1 - player.stamina.fraction, danger: world.monsters.danger, hunters });
-    if (player.stride - strideHeard >= (player.sprinting ? STEP_LENGTH * 1.25 : STEP_LENGTH)) {
-      strideHeard = player.stride;
-      sounds.play('step', { volume: player.sprinting ? 0.8 : 0.55, rate: 0.9 + Math.random() * 0.2 });
-    }
     // In the last fifth of the time every second ticks; in the last ten seconds every half second.
     if (game.urgent) {
       const left = Math.max(0, rules.timeLimit - game.time);
@@ -766,6 +780,22 @@ async function start() {
   game.step = (dt = 1 / 60) => {
     for (let left = dt; left > 1e-9 && game.state === 'playing'; left -= TICK) tick(Math.min(left, TICK));
     return game.state;
+  };
+
+  // For recording the intro video: stops the page's own drawing and draws one finished frame per call.
+  game.film = {
+    begin() { renderer.setAnimationLoop(null); },
+    load: (id) => queueLevel(levels.findIndex((l) => l.id === id)),
+    get world() { return world; },
+    get lantern() { return lantern; },
+    frame(dt) {
+      world?.update(dt, camera, renderer.getPixelRatio());
+      lantern.update(dt, player, false);
+    },
+    draw(dt) {
+      post.render(dt);
+      if (world) lantern.render(renderer);
+    },
   };
 
   const frames = new THREE.Clock();
