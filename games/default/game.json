@@ -25,7 +25,7 @@
 
   "walls": { "style": "blocks", "color": "#7a8ca3", "roughness": 1, "metalness": 0, "opacity": 1, "roundness": 0, "bumpiness": 0 },
 
-  "models": { "exit": "models/guide_light.glb", "key": null, "door": null, "monster": "models/speedster.glb", "hide": null },
+  "models": { "exit": "models/guide_light.glb", "key": null, "door": null, "monster": "models/speedster_horror.glb", "hide": null },
 
   "monsters": {
     "patrolSpeed": 2.4,

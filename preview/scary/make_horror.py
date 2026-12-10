@@ -26,6 +26,15 @@ stretch('KneeL', 'FootL', LEG); stretch('KneeR', 'FootR', LEG)
 stretch('ShoulderL', 'ElbowL', ARM); stretch('ShoulderR', 'ElbowR', ARM)
 stretch('ElbowL', 'HandL', ARM); stretch('ElbowR', 'HandR', ARM)
 
+# Bony shafts: thin the middle of each limb segment
+for _n, _c in (('HipL','KneeL'),('HipR','KneeR'),('KneeL','FootL'),('KneeR','FootR'),('ShoulderL','ElbowL'),('ShoulderR','ElbowR'),('ElbowL','HandL'),('ElbowR','HandR')):
+    _o = ob[_n]; _d = ob[_c].location.normalized(); _L = ob[_c].location.length
+    for v in _o.data.vertices:
+        t = v.co.dot(_d) / _L
+        w = max(0.0, min(1.0, (t - 0.14) / 0.14)) * max(0.0, min(1.0, (0.88 - t) / 0.14))
+        perp = v.co - _d * v.co.dot(_d)
+        v.co -= perp * (0.42 * w)
+
 # Eyes: narrow hot-red slits
 iris = bpy.data.materials['Iris']
 b = next(n for n in iris.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
@@ -132,6 +141,17 @@ for side in ('L', 'R'):
     add_spike('Elbow' + side, (0, 0.03, 0), (sx * 0.3, 0.8, 0.6), 0.2, 0.045)
     add_spike('Shoulder' + side, (0, 0.0, 0.05), (sx * 0.4, 0.3, 1.0), 0.16, 0.04)
 
+_sp = {'HipL':'KneeL','HipR':'KneeR','KneeL':'FootL','KneeR':'FootR','ShoulderL':'ElbowL','ShoulderR':'ElbowR','ElbowL':'HandL','ElbowR':'HandR'}
+for _n, _c in _sp.items():
+    _d = ob[_c].location.normalized(); _L = ob[_c].location.length
+    _side = Vector((1 if _n.endswith('L') else -1, 0, 0))
+    _p = (_d.cross(Vector((0, 0, 1))).normalized())
+    if _p.length < 0.1: _p = _side
+    for _t, _k in ((0.3, 1), (0.5, -1), (0.7, 1)):
+        add_spike(_n, _d * _L * _t, (_p * _k * 0.9 + _d * -0.35), 0.17, 0.03)
+    for _t in (0.4, 0.62):
+        add_spike(_n, _d * _L * _t, (_p * -0.4 + Vector((0, 0.6, 0.5)) + _d * -0.2), 0.12, 0.024)
+
 # Skin: grime, dried blood, cracks and tear streaks painted into vertex colours
 for n in ('Body', 'Head'):
     mesh = ob[n].data
@@ -146,36 +166,55 @@ for n in ('Body', 'Head'):
     out = {}
     for v in mesh.vertices:
         p = v.co
-        g = smooth(-0.5, 0.2, fbm(p * 2.2 + Vector((3, 1, 7))))
-        col = mix((0.78, 0.7, 0.58), (0.08, 0.06, 0.05), 0.92 * g)
+        warp = Vector((fbm(p * 1.7 + Vector((5, 2, 9))), fbm(p * 1.7 + Vector((1, 8, 3))), fbm(p * 1.7 + Vector((7, 4, 6)))))
+        q = p * 3.2 + warp * 1.6
+        patch = smooth(-0.05, 0.3, fbm(p * 2.0 + Vector((3, 1, 7))))
+        col = mix((0.03, 0.027, 0.025), (0.42, 0.37, 0.3), patch * 0.8)
+        mott = 0.7 + 0.6 * (0.5 + fbm(p * 16))
+        col = tuple(c * mott for c in col)
+        vein = smooth(0.05, 0.0, abs(fbm(q)))
+        col = tuple(c * (1 - 0.85 * vein) for c in col)
+        b1 = smooth(0.1, 0.24, fbm(p * 3.2 + Vector((11, 5, 2))))
+        b2 = smooth(0.16, 0.26, fbm(p * 9 + Vector((2, 2, 2))))
+        wet = 0.5 + 0.5 * fbm(p * 7)
+        col = mix(col, mix((0.4, 0.008, 0.01), (0.1, 0.0, 0.004), wet), max(b1 * 0.92, b2 * 0.6))
         if n == 'Body':
-            col = tuple(c * (1 - 0.55 * smooth(1.05, 0.5, p.z)) for c in col)
-        m = smooth(0.17, 0.30, fbm(p * 4.0 + Vector((11, 5, 2))))
-        col = mix(col, (0.36, 0.012, 0.012), 0.95 * m)
-        dd = noise.voronoi(p * 5.5)[0]
-        crack = smooth(0.05, 0.0, dd[1] - dd[0]) * 0.5
-        col = tuple(c * (1 - 0.9 * crack) for c in col)
+            col = tuple(c * (1 - 0.5 * smooth(1.0, 0.5, p.z)) for c in col)
         if n == 'Body' and p.y < 0.35:
             seam = smooth(0.012, 0.0, abs(p.x))
-            tick = smooth(0.3, 0.1, abs(((p.z * 14) % 1.0) - 0.5) * 2 - 0.0) if abs(p.x) < 0.07 else 0
+            tick = smooth(0.3, 0.1, abs(((p.z * 14) % 1.0) - 0.5) * 2) if abs(p.x) < 0.07 else 0
             col = tuple(c * (1 - 0.92 * max(seam, tick * 0.9)) for c in col)
         if n == 'Head':
             for ex in (0.12, -0.12):
-                w = 0.024 + 0.014 * noise.noise(Vector((p.z * 9, ex * 10, 4)))
+                w = 0.026 + 0.015 * noise.noise(Vector((p.z * 9, ex * 10, 4)))
                 streak = smooth(w, 0.0, abs(p.x - ex)) * smooth(1.12, 1.4, p.z) * smooth(-0.3, -0.45, p.y) * (1 if p.z < 1.46 else 0)
                 col = mix(col, (0.3, 0.006, 0.006), streak)
         a = ao.get(v.index, (1, 1, 1, 1))
         out[v.index] = (col[0] * a[0], col[1] * a[1], col[2] * a[2], 1)
     write_colors(mesh, out)
 
+for n in ('HatCrown', 'HatBrim'):
+    mesh = ob[n].data
+    base = color_values(mesh)
+    out = {}
+    for v in mesh.vertices:
+        p = v.co
+        dirt = 0.35 + 0.65 * smooth(-0.3, 0.3, fbm(p * 6 + Vector((4, 4, 4))))
+        wear = 1 - 0.6 * smooth(0.05, 0.0, abs(fbm(p * 5 + Vector((8, 1, 1)))))
+        a = base.get(v.index, (1, 1, 1, 1))
+        k = dirt * wear
+        out[v.index] = (a[0] * k, a[1] * k, a[2] * k, 1)
+    write_colors(mesh, out)
+
 w2 = next(nd for nd in bpy.data.materials['White'].node_tree.nodes if nd.type == 'BSDF_PRINCIPLED')
-w2.inputs['Base Color'].default_value = (0.78, 0.74, 0.68, 1)
+w2.inputs['Base Color'].default_value = (1.0, 0.96, 0.88, 1)
+w2.inputs['Roughness'].default_value = 0.85
 d2 = next(nd for nd in bpy.data.materials['Dark'].node_tree.nodes if nd.type == 'BSDF_PRINCIPLED')
 d2.inputs['Roughness'].default_value = 0.4
 bpy.data.materials['Teeth'].node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (0.72, 0.64, 0.44, 1)
 ir = next(nd for nd in bpy.data.materials['Iris'].node_tree.nodes if nd.type == 'BSDF_PRINCIPLED')
-ir.inputs['Emission Color'].default_value = (1.0, 0.01, 0.0, 1)
-ir.inputs['Emission Strength'].default_value = 2.2
+ir.inputs['Emission Color'].default_value = (1.0, 0.45, 0.38, 1)
+ir.inputs['Emission Strength'].default_value = 4.0
 
 # Scarf, torn tails and hat band
 cloth = new_mat('Cloth', (0.2, 0.006, 0.01), 0.95)
@@ -206,8 +245,9 @@ for i in range(M):
     a = 2 * math.pi * i / M
     for j in range(N):
         bb = 2 * math.pi * j / N
-        rr = R + r * math.cos(bb)
-        tv.append((rr * math.cos(a), rr * math.sin(a) * 1.05, r * math.sin(bb) * 0.9 + 0.02 * math.sin(3 * a)))
+        lump = 1 + 0.35 * noise.noise(Vector((math.cos(a) * 2.2, math.sin(a) * 2.2, bb * 0.7)))
+        rr = R + r * lump * math.cos(bb)
+        tv.append((rr * math.cos(a), rr * math.sin(a) * 1.05, r * lump * math.sin(bb) * 0.9 + 0.03 * math.sin(3 * a) + 0.02 * noise.noise(Vector((a * 3, bb, 4.0)))))
 for i in range(M):
     for j in range(N):
         a0, a1 = i * N, ((i + 1) % M) * N
@@ -216,19 +256,22 @@ ring = make_object('ScarfRing', tv, tf, cloth, (0, -0.03, 1.07))
 ring.rotation_euler = (math.radians(24), 0, 0)
 
 def tail(name, attach, length, width, seed, tilt, yaw=0):
-    rows, cols = 16, 3
+    rows, cols = 22, 6
     verts, faces = [], []
     for rr_ in range(rows + 1):
         t = rr_ / rows
         wd = width * (1 - 0.8 * t)
         for c in range(cols + 1):
             u = c / cols - 0.5
-            ragged = 1 + 0.35 * noise.noise(Vector((rr_ * 0.9, c * 2.7, seed)))
+            ragged = 1 + 0.55 * noise.noise(Vector((rr_ * 0.9, c * 2.7, seed)))
             verts.append((u * wd * ragged, 0.05 * math.sin(t * 5 + seed) + 0.03 * u, -length * t + 0.02 * noise.noise(Vector((c, rr_, seed)))))
     for rr_ in range(rows):
         for c in range(cols):
             a = rr_ * (cols + 1) + c
-            faces.append((a, a + 1, a + cols + 2, a + cols + 1))
+            hole = noise.noise(Vector((c * 1.9 + seed, rr_ * 1.3, seed * 2))) > 0.42 and 4 < rr_ < rows - 3
+            tear = rr_ > rows - 4 and noise.noise(Vector((c * 3.1, rr_ * 0.5, seed))) > 0.22
+            if not hole and not tear:
+                faces.append((a, a + 1, a + cols + 2, a + cols + 1))
     o = make_object(name, verts, faces, cloth, attach)
     o.rotation_euler = (math.radians(tilt), math.radians(yaw), 0)
     return o
@@ -237,6 +280,8 @@ scarf_tails = [
     tail('ScarfTailA', (0.4, 0.12, 1.08), 0.95, 0.24, 1.0, 22, -32),
     tail('ScarfTailB', (-0.4, 0.16, 1.07), 0.7, 0.2, 2.0, 28, 34),
     tail('ScarfTailC', (0.0, 0.58, 1.0), 1.1, 0.22, 3.0, 40, 6),
+    tail('ScarfTailD', (0.22, -0.22, 1.0), 0.55, 0.16, 4.0, 18, -12),
+    tail('ScarfTailE', (-0.25, 0.4, 1.02), 0.85, 0.2, 5.0, 34, 18),
 ]
 
 # hat band
