@@ -34,7 +34,8 @@ const SHOTS = [
   },
   {
     level: 'ice', from: 8.5, to: 11.7,
-    camera: (t) => ({ x: lerp(C(7) - 1, C(8) + 0.5, smooth(8.5, 10.3, t)), z: C(9), yaw: -Math.PI / 2 + 0.04 * Math.sin(t * 1.3), pitch: 0.02 }),
+    // Starts inside the closed stretch of corridor and creeps slowly: passing the side opening at cell 7 fast made the walls smear.
+    camera: (t) => ({ x: lerp(C(8) - 1, C(8) + 0.5, smooth(8.5, 11.7, t)), z: C(9), yaw: -Math.PI / 2 + 0.04 * Math.sin(t * 1.3), pitch: 0.02 }),
     dark: (t) => (t < 8.7 ? 1 - smooth(8.5, 8.7, t) : t > 11.38 && t < 11.5 ? 0.75 : t > 11.56 && t < 11.62 ? 0.6 : 0),
     // The Speedster waits out of sight, then is suddenly standing at the far end.
     monster: (t) => ({ spawn: [11, 9], x: t < 10 ? -1000 : C(11), z: C(9), state: 'patrol', speed: 0 }),

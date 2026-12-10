@@ -59,8 +59,10 @@
     "monsterSpot": null, "monsterSwing": null, "tick": null, "key": null, "door": null, "wallMove": null, "hide": null,
     "win": null, "lose": null },
 
+  "parkedThemes": [
+    { "id": "classic", "name": "Classic" }
+  ],
   "themes": [
-    { "id": "classic", "name": "Classic" },
     {
       "id": "horror",
       "name": "Horror",
