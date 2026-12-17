@@ -46,7 +46,7 @@ def import_level(name):
 
 
 def import_speedster(path=None):
-    path = path or os.path.join(GAME, 'models', 'speedster.glb')
+    path = path or os.path.join(GAME, 'models', 'speedster_horror.glb')
     before = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=path)
     new = [o for o in bpy.data.objects if o not in before]
